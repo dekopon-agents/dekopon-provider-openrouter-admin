@@ -1,0 +1,261 @@
+# method	path	command	access	key	marks	also	note
+GET	/activity	activity list	read	management	-	-	The last 30 finished UTC days, so today is missing, not zero. For today, or by person, key or app: analytics query.
+GET	/analytics/meta	analytics meta	read	management	-	-	-
+POST	/analytics/query	analytics query	read	management	people	usage,spend	US dollars, UTC, up to now. Who spent most: --metrics total_usage --dimensions user --time-range '{"start":"2026-12-21T00:00:00Z","end":"2026-12-28T00:00:00Z"}' --order-by '{"field":"total_usage","direction":"desc"}'. Give the range: without one it picks a recent one. total_usage counts your own provider keys too; credits_usage doesn't. Some counts come as text. analytics meta lists the names. If metadata.truncated is true, the totals are partial: raise --limit.
+GET	/api-key-tags	api-key-tags list	read	management	-	-	-
+POST	/api-key-tags	api-key-tags create	write	management	-	-	-
+DELETE	/api-key-tags/{key}	api-key-tags delete	write	management	-	-	-
+GET	/api-key-tags/{key}	api-key-tags get	read	management	-	-	-
+PATCH	/api-key-tags/{key}	api-key-tags update	write	management	-	-	-
+POST	/api/alpha/decisions	alpha decisions create	write	ordinary	money	-	-
+POST	/api/alpha/extractions	alpha extractions create	write	ordinary	money	-	-
+POST	/audio/speech	audio speech create	write	ordinary	money,link=url,link=tracks.url	-	-
+POST	/audio/speech/jobs	audio speech jobs create	write	ordinary	money	-	-
+GET	/audio/speech/jobs/{jobId}	audio speech jobs get	read	ordinary	text	-	-
+GET	/audio/speech/models	audio speech models list	read	none	-	-	-
+GET	/audio/speech/models/{author}/{slug}	audio speech models get	read	none	-	-	-
+POST	/audio/transcriptions	audio transcriptions create	write	ordinary	money	-	-
+GET	/audio/transcriptions/models	audio transcriptions models list	read	none	-	-	-
+GET	/audio/transcriptions/models/{author}/{slug}	audio transcriptions models get	read	none	-	-	-
+POST	/auth/keys	auth keys exchange	write	none	person,gives-secret=key	-	-
+POST	/auth/keys/code	auth keys code	write	browser	person	-	-
+GET	/batches	batches list	read	ordinary	-	-	-
+POST	/batches	batches create	write	ordinary	money	-	-
+DELETE	/batches/{id}	batches delete	write	ordinary	-	-	-
+GET	/batches/{id}	batches get	read	ordinary	text	-	-
+POST	/batches/{id}/cancel	batches cancel	write	ordinary	text	-	-
+GET	/batches/{id}/results	batches results	read	ordinary	text	-	-
+GET	/benchmarks	benchmarks list	read	either	-	-	-
+GET	/byok	byok list	read	management	-	-	One workspace, the default unless you give --workspace-id. The keys themselves never come back.
+POST	/byok	byok create	write	management	takes-secret=key	-	-
+DELETE	/byok/{id}	byok delete	write	management	-	-	-
+GET	/byok/{id}	byok get	read	management	-	-	-
+PATCH	/byok/{id}	byok update	write	management	takes-secret=key	-	-
+POST	/chat/completions	chat completions create	write	ordinary	money	-	-
+GET	/classifications/task	classifications task	read	either	-	-	-
+GET	/containers/{container_id}/files	containers files list	read	ordinary	-	-	A page can be empty and still have more: look at has_more.
+GET	/containers/{container_id}/files/{file_id}	containers files get	read	ordinary	-	-	-
+GET	/containers/{container_id}/files/{file_id}/content	containers files content	read	ordinary	text	-	-
+POST	/containers/{container_id}/files/{file_id}/promote	containers files promote	write	ordinary	-	-	-
+GET	/credits	credits get	read	either	-	credits,balance	US dollars. Left = total_credits - total_usage. grant_credits, when there, may expire or be limited to some models, so give them separately.
+POST	/credits/coinbase	credits coinbase	write	none	retired	-	-
+GET	/credits/purchases	credits purchases guide	read	none	-	-	-
+POST	/credits/purchases	credits purchases create	write	management	money,quote	-	The answer is a price to pay from a wallet, not a purchase. Dekopon has no wallet, so nothing is bought.
+GET	/credits/purchases/{id}	credits purchases get	read	either	-	-	-
+GET	/credits/purchases/setup	credits purchases setup	read	none	-	-	-
+GET	/credits/purchases/SKILL.md	credits purchases skill	read	none	-	-	-
+GET	/datasets/app-rankings	datasets app-rankings	read	either	-	-	-
+GET	/datasets/rankings-daily	datasets rankings-daily	read	either	-	-	-
+GET	/datasets/session-cost	datasets session-cost	read	either	-	-	-
+POST	/decisions	decisions create	write	ordinary	money	-	-
+POST	/embeddings	embeddings create	write	ordinary	money	-	-
+GET	/embeddings/models	embeddings models list	read	none	-	-	-
+GET	/endpoints/zdr	endpoints zdr	read	none	-	-	Over 1 MB: pipe it through jq.
+GET	/external-users	external-users list	read	management	-	-	-
+POST	/external-users	external-users create	write	management	-	-	-
+DELETE	/external-users/{user}	external-users delete	write	management	-	-	-
+GET	/external-users/{user}	external-users get	read	management	-	-	-
+PATCH	/external-users/{user}	external-users update	write	management	-	-	-
+POST	/feedback	feedback create	write	none	-	-	-
+GET	/files	files list	read	ordinary	-	-	-
+POST	/files	files create	write	ordinary	-	-	-
+DELETE	/files/{file_id}	files delete	write	ordinary	-	-	-
+GET	/files/{file_id}	files get	read	ordinary	-	-	-
+GET	/files/{file_id}/content	files content	read	ordinary	text	-	-
+GET	/files/usage	files usage	read	ordinary	-	-	-
+GET	/generation	generation get	read	either	-	generation	total_cost is in US dollars.
+GET	/generation/content	generation content	read	either	text	-	-
+POST	/generation/feedback	generation feedback	write	management	-	-	-
+GET	/guardrails	guardrails list	read	management	-	-	-
+POST	/guardrails	guardrails create	write	management	-	-	-
+DELETE	/guardrails/{id}	guardrails delete	write	management	-	-	-
+GET	/guardrails/{id}	guardrails get	read	management	-	-	-
+PATCH	/guardrails/{id}	guardrails update	write	management	-	-	-
+GET	/guardrails/{id}/assignments/keys	guardrails keys list	read	management	-	-	-
+POST	/guardrails/{id}/assignments/keys	guardrails keys assign	write	management	-	-	-
+POST	/guardrails/{id}/assignments/keys/remove	guardrails keys unassign	write	management	-	-	-
+GET	/guardrails/{id}/assignments/members	guardrails members list	read	management	-	-	-
+POST	/guardrails/{id}/assignments/members	guardrails members assign	write	management	-	-	-
+POST	/guardrails/{id}/assignments/members/remove	guardrails members unassign	write	management	-	-	-
+GET	/guardrails/assignments/keys	guardrails assignments keys	read	management	-	keys guardrails	For one key: jq '.data[] | select(.key_hash == "HASH")'. A key also gets the rules of its workspace and its owner. guardrails get ID shows a rule.
+GET	/guardrails/assignments/members	guardrails assignments members	read	management	-	-	-
+GET	/guardrails/policies/account	guardrails policies account list	read	management	-	-	-
+POST	/guardrails/policies/account	guardrails policies account create	write	management	-	-	-
+DELETE	/guardrails/policies/account/{id}	guardrails policies account delete	write	management	-	-	-
+PUT	/guardrails/policies/account/{id}	guardrails policies account set	write	management	-	-	-
+GET	/guardrails/policies/assignments/api-keys/{hash}	guardrails policies assignments api-keys get	write	management	get-that-writes	-	OpenRouter creates the assignment if there is none, so this counts as a write.
+PUT	/guardrails/policies/assignments/api-keys/{hash}	guardrails policies assignments api-keys set	write	management	-	-	-
+GET	/guardrails/policies/assignments/members/{member_id}	guardrails policies assignments members get	write	management	get-that-writes	-	OpenRouter creates the assignment if there is none, so this counts as a write.
+PUT	/guardrails/policies/assignments/members/{member_id}	guardrails policies assignments members set	write	management	-	-	-
+GET	/guardrails/policies/assignments/scim-groups	guardrails policies assignments scim-groups list	read	management	-	-	-
+GET	/guardrails/policies/assignments/scim-groups/{mapping_id}	guardrails policies assignments scim-groups get	read	management	-	-	-
+PATCH	/guardrails/policies/assignments/scim-groups/{mapping_id}	guardrails policies assignments scim-groups update	write	management	-	-	-
+DELETE	/guardrails/policies/assignments/scim-groups/{mapping_id}/opt-outs	guardrails policies assignments scim-groups opt-outs restore	write	management	-	-	-
+GET	/guardrails/policies/assignments/scim-groups/{mapping_id}/opt-outs	guardrails policies assignments scim-groups opt-outs list	read	management	-	-	-
+GET	/guardrails/policies/budget	guardrails policies budget list	read	management	-	-	-
+POST	/guardrails/policies/budget	guardrails policies budget create	write	management	-	-	-
+DELETE	/guardrails/policies/budget/{id}	guardrails policies budget delete	write	management	-	-	-
+GET	/guardrails/policies/budget/{id}	guardrails policies budget get	read	management	-	-	-
+PUT	/guardrails/policies/budget/{id}	guardrails policies budget set	write	management	-	-	-
+GET	/guardrails/policies/capacity	guardrails policies capacity list	read	management	-	-	-
+POST	/guardrails/policies/capacity	guardrails policies capacity create	write	management	-	-	-
+DELETE	/guardrails/policies/capacity/{id}	guardrails policies capacity delete	write	management	-	-	-
+GET	/guardrails/policies/capacity/{id}	guardrails policies capacity get	read	management	-	-	-
+PUT	/guardrails/policies/capacity/{id}	guardrails policies capacity set	write	management	-	-	-
+GET	/guardrails/policies/model-availability	guardrails policies model-availability list	read	management	-	-	-
+POST	/guardrails/policies/model-availability	guardrails policies model-availability create	write	management	-	-	-
+DELETE	/guardrails/policies/model-availability/{id}	guardrails policies model-availability delete	write	management	-	-	-
+GET	/guardrails/policies/model-availability/{id}	guardrails policies model-availability get	read	management	-	-	-
+PUT	/guardrails/policies/model-availability/{id}	guardrails policies model-availability set	write	management	-	-	-
+GET	/guardrails/policies/moderation	guardrails policies moderation list	read	management	-	-	-
+POST	/guardrails/policies/moderation	guardrails policies moderation create	write	management	-	-	-
+DELETE	/guardrails/policies/moderation/{id}	guardrails policies moderation delete	write	management	-	-	-
+GET	/guardrails/policies/moderation/{id}	guardrails policies moderation get	read	management	-	-	-
+PUT	/guardrails/policies/moderation/{id}	guardrails policies moderation set	write	management	-	-	-
+POST	/images	images create	write	ordinary	money	-	-
+POST	/images/jobs	images jobs create	write	ordinary	money	-	-
+GET	/images/jobs/{jobId}	images jobs get	read	ordinary	text	-	-
+GET	/images/models	images models list	read	either	-	-	-
+GET	/images/models/{author}/{slug}/endpoints	images models endpoints	read	either	-	-	-
+GET	/key	key get	read	either	-	-	About the login this command uses, not the key a chat's model runs on: find that one with keys list.
+GET	/keys	keys list	read	management	-	-	One workspace, the default unless you give --workspace-id; workspaces list has the ids. 100 a page: --all gets every page. Without --include-disabled true and --include-expired true those are left out. Keys for managing the account and keys made by signing in through an app are never here. limit null means no limit. usage_daily is today in UTC, in dollars of credit.
+POST	/keys	keys create	write	management	gives-secret=key	-	OpenRouter shows a new key once, in the answer to this. Nobody could read it here, so this refuses. Make keys on the website.
+DELETE	/keys/{hash}	keys delete	write	management	-	-	-
+GET	/keys/{hash}	keys get	read	management	-	-	-
+PATCH	/keys/{hash}	keys update	write	management	-	-	--limit sets the limit in dollars, up or down; null removes it. --limit-reset null stops it from starting over.
+POST	/messages	messages create	write	ordinary	money,takes-secret=mcp_servers.authorization_token	-	-
+GET	/model/{author}/{slug}	models get	read	either	-	-	-
+GET	/models	models list	read	none	-	-	Only models that write text, unless you give --output-modalities all. pricing is US dollars for one token, as text: times 1000000 for the usual price.
+GET	/models/{author}/{slug}/endpoints	models endpoints	read	either	-	models providers,models prices	One entry for each provider, in data.endpoints. pricing is US dollars for one token, as text: times 1000000 for the usual price.
+GET	/models/count	models count	read	none	-	-	-
+GET	/models/user	models user	read	either	-	-	Only what this login's settings and guardrails allow. An empty list says nothing about the catalogue.
+GET	/oauth/jwks	oauth jwks	read	none	-	-	-
+POST	/oauth/token	oauth token	write	none	person,gives-secret=access_token	-	-
+GET	/observability/destinations	observability destinations list	read	management	masked-secret	-	-
+POST	/observability/destinations	observability destinations create	write	management	masked-secret,takes-secret=config.accessKeyId,takes-secret=config.apiKey,takes-secret=config.dsn,takes-secret=config.headers,takes-secret=config.licenseKey,takes-secret=config.password,takes-secret=config.secretAccessKey,takes-secret=config.secretKey,takes-secret=config.sessionToken,takes-secret=config.spaceKey,takes-secret=config.token	-	-
+DELETE	/observability/destinations/{id}	observability destinations delete	write	management	-	-	-
+GET	/observability/destinations/{id}	observability destinations get	read	management	masked-secret	-	-
+PATCH	/observability/destinations/{id}	observability destinations update	write	management	masked-secret,takes-secret=config.accessKeyId,takes-secret=config.apiKey,takes-secret=config.dsn,takes-secret=config.headers,takes-secret=config.licenseKey,takes-secret=config.password,takes-secret=config.secretAccessKey,takes-secret=config.secretKey,takes-secret=config.sessionToken,takes-secret=config.spaceKey,takes-secret=config.token	-	-
+GET	/organization/members	organization members list	read	management	-	org members,members	For each workspace: workspaces members list.
+GET	/organization/settings	organization settings get	read	management	-	-	-
+PATCH	/organization/settings	organization settings update	write	management	-	-	-
+GET	/presets	presets list	read	either	text	-	-
+DELETE	/presets/{slug}	presets delete	write	management	-	-	-
+GET	/presets/{slug}	presets get	read	either	text	-	-
+POST	/presets/{slug}/chat/completions	presets create-from-chat	write	management	-	-	-
+POST	/presets/{slug}/messages	presets create-from-messages	write	management	takes-secret=mcp_servers.authorization_token	-	-
+POST	/presets/{slug}/responses	presets create-from-responses	write	management	takes-secret=tools.authorization,takes-secret=tools.headers,takes-secret=tools.parameters.authorization,takes-secret=tools.parameters.headers	-	-
+POST	/presets/{slug}/restore	presets restore	write	management	-	-	-
+GET	/presets/{slug}/versions	presets versions list	read	either	text	-	-
+GET	/presets/{slug}/versions/{version}	presets versions get	read	either	text	-	-
+GET	/private-endpoints	private-endpoints list	read	management	-	-	-
+POST	/private-endpoints	private-endpoints create	write	management	test-request	-	-
+DELETE	/private-endpoints/{id}	private-endpoints delete	write	management	-	-	-
+GET	/private-endpoints/{id}	private-endpoints get	read	management	-	-	-
+PATCH	/private-endpoints/{id}	private-endpoints update	write	management	-	-	-
+POST	/private-endpoints/{id}/activate	private-endpoints activate	write	management	-	-	-
+POST	/private-endpoints/{id}/disable	private-endpoints disable	write	management	-	-	-
+POST	/private-endpoints/{id}/enable	private-endpoints enable	write	management	-	-	-
+POST	/private-endpoints/{id}/validate	private-endpoints validate	write	management	test-request	-	-
+GET	/private-providers	private-providers list	read	management	-	-	-
+POST	/private-providers	private-providers create	write	management	-	-	-
+DELETE	/private-providers/{slug}	private-providers delete	write	management	-	-	-
+GET	/private-providers/{slug}	private-providers get	read	management	-	-	-
+PATCH	/private-providers/{slug}	private-providers update	write	management	-	-	-
+GET	/providers	providers list	read	none	-	-	-
+POST	/rerank	rerank create	write	ordinary	money	-	-
+GET	/rerank/models	rerank models list	read	either	-	-	-
+POST	/responses	responses create	write	ordinary	money,takes-secret=tools.authorization,takes-secret=tools.headers,takes-secret=tools.parameters.authorization,takes-secret=tools.parameters.headers	-	-
+GET	/routing/provider-configs	routing provider-configs list	read	management	-	-	-
+DELETE	/routing/provider-configs/{workspace_id}	routing provider-configs delete	write	management	-	-	-
+GET	/routing/provider-configs/{workspace_id}	routing provider-configs get	read	management	-	-	-
+PATCH	/routing/provider-configs/{workspace_id}	routing provider-configs update	write	management	-	-	-
+GET	/routing/shadow-rules	routing shadow-rules list	read	management	-	-	-
+POST	/routing/shadow-rules	routing shadow-rules create	write	management	-	-	-
+DELETE	/routing/shadow-rules/{id}	routing shadow-rules delete	write	management	-	-	-
+GET	/routing/shadow-rules/{id}	routing shadow-rules get	read	management	-	-	-
+PATCH	/routing/shadow-rules/{id}	routing shadow-rules update	write	management	-	-	-
+GET	/routing/shadow-rules/targets	routing shadow-rules targets	read	management	-	-	-
+GET	/scim/group-mappings	scim group-mappings list	read	management	-	-	-
+POST	/scim/group-mappings	scim group-mappings create	write	management	-	-	-
+DELETE	/scim/group-mappings/{id}	scim group-mappings delete	write	management	-	-	-
+GET	/scim/group-mappings/{id}	scim group-mappings get	read	management	-	-	-
+PATCH	/scim/group-mappings/{id}	scim group-mappings update	write	management	-	-	-
+GET	/scim/groups	scim groups list	read	management	-	-	-
+GET	/scim/organization-role-mappings	scim organization-role-mappings list	read	management	-	-	-
+POST	/scim/organization-role-mappings	scim organization-role-mappings create	write	management	-	-	-
+DELETE	/scim/organization-role-mappings/{id}	scim organization-role-mappings delete	write	management	-	-	-
+POST	/scim/sync-jobs	scim sync-jobs create	write	management	-	-	-
+GET	/scim/sync-jobs/{id}	scim sync-jobs get	read	management	-	-	-
+POST	/systemone	systemone create	write	ordinary	money	-	-
+GET	/tools	tools list	read	either	-	-	-
+GET	/tools/{name}	tools get	read	either	-	-	-
+GET	/vault/interns/{internId}/connections	vault interns connections list	read	ordinary	-	-	-
+GET	/vault/interns/{internId}/effective-secrets	vault interns effective-secrets list	read	ordinary	-	-	-
+GET	/vault/interns/{internId}/secrets	vault interns secrets list	read	ordinary	-	-	-
+DELETE	/vault/interns/{internId}/secrets/{name}	vault interns secrets delete	write	ordinary	-	-	-
+PUT	/vault/interns/{internId}/secrets/{name}	vault interns secrets set	write	ordinary	takes-secret=value	-	-
+POST	/vault/interns/{internId}/secrets/copy	vault interns secrets copy	write	ordinary	-	-	-
+GET	/vault/secrets	vault secrets list	read	ordinary	-	-	-
+DELETE	/vault/secrets/{name}	vault secrets delete	write	ordinary	-	-	-
+PUT	/vault/secrets/{name}	vault secrets set	write	ordinary	takes-secret=value	-	-
+POST	/videos	videos create	write	ordinary	money	-	-
+GET	/videos/{jobId}	videos get	read	either	-	-	-
+GET	/videos/{jobId}/content	videos content	read	either	text	-	-
+GET	/videos/models	videos models list	read	either	-	-	-
+GET	/workspaces	workspaces list	read	management	-	-	-
+POST	/workspaces	workspaces create	write	management	-	-	-
+DELETE	/workspaces/{id}	workspaces delete	write	management	-	-	-
+GET	/workspaces/{id}	workspaces get	read	management	-	-	-
+PATCH	/workspaces/{id}	workspaces update	write	management	-	-	-
+GET	/workspaces/{id}/members	workspaces members list	read	management	-	-	-
+POST	/workspaces/{id}/members/add	workspaces members add	write	management	-	-	-
+POST	/workspaces/{id}/members/remove	workspaces members remove	write	management	-	-	-
+GET	/workspaces/{workspace_ref}/budgets	workspaces budgets list	read	management	-	budgets	US dollars. include_byok_in_budgets, beside data, says whether your own provider keys count.
+DELETE	/workspaces/{workspace_ref}/budgets/{interval}	workspaces budgets delete	write	management	-	-	-
+GET	/workspaces/{workspace_ref}/budgets/{interval}	workspaces budgets get	read	management	-	-	-
+PUT	/workspaces/{workspace_ref}/budgets/{interval}	workspaces budgets set	write	management	-	-	-
+GET	/skills	skills list	read	management	-	-	-
+POST	/skills	skills create	write	management	-	-	-
+GET	/skills/{id}	skills get	read	management	-	-	-
+PATCH	/skills/{id}	skills update	write	management	-	-	-
+DELETE	/skills/{id}	skills delete	write	management	-	-	-
+GET	/skills/{id}/bundle	skills bundle	read	management	text	-	-
+GET	/skills/{id}/file	skills file	read	management	text	-	-
+GET	/skills/{id}/skill	skills skill	read	management	text	-	-
+GET	/skills/{id}/usage	skills usage list	read	management	-	-	-
+GET	/skills/{id}/versions	skills versions list	read	management	-	-	-
+POST	/skills/{id}/files	skills files create	write	management	-	-	-
+POST	/skills/{id}/usage	skills usage create	write	management	-	-	-
+GET	/skills/{id}/versions/{version}	skills versions get	read	management	-	-	-
+GET	/skills/{id}/versions/{version}/bundle	skills versions bundle	read	management	text	-	-
+GET	/skills/{id}/versions/{version}/file	skills versions file	read	management	text	-	-
+GET	/skills/{id}/versions/{version}/skill	skills versions skill	read	management	text	-	-
+GET	/skills/{id}/versions/{from}/diff/{to}	skills versions diff	read	management	text	-	-
+POST	/skills/{id}/versions/{version}/files	skills versions files create	write	management	-	-	-
+POST	/skills/{id}/versions/{version}/usage	skills versions usage create	write	management	-	-	-
+POST	/api/alpha/3d	alpha 3d create	write	ordinary	money	-	Give --prompt or --image-url, not both.
+GET	/api/alpha/3d/{id}	alpha 3d get	read	ordinary	-	-	-
+GET	/api/alpha/3d/{id}/content	alpha 3d content	read	ordinary	elsewhere	-	OpenRouter sends you on to another host, where this can't follow.
+GET	/api/alpha/3d/models	alpha 3d models list	read	ordinary	-	-	-
+GET	/api/alpha/realtime/models	alpha realtime models list	read	ordinary	-	-	-
+GET	/api/alpha/realtime/models/{author}/{slug}	alpha realtime models get	read	ordinary	-	-	-
+GET	/api/alpha/3d	alpha 3d guide	read	none	-	-	-
+GET	/api/alpha/3d/setup	alpha 3d setup	read	none	-	-	-
+POST	/completions	completions create	write	ordinary	money	-	-
+POST	/images/generations	images generations	write	ordinary	money	-	-
+PATCH	/providers/{provider_slug}	providers update	write	ordinary	-	-	-
+GET	/providers/{provider_slug}/openapi	providers openapi	read	ordinary	-	-	-
+PATCH	/providers/{provider_slug}/endpoints/{endpoint_id}/limits	providers endpoints limits	write	ordinary	-	-	-
+PATCH	/providers/{provider_slug}/endpoints/{endpoint_id}/visibility	providers endpoints hide	write	ordinary	-	-	-
+POST	/providers/{provider_slug}/endpoints/{endpoint_id}/capabilities/disable	providers endpoints disable-capabilities	write	ordinary	-	-	-
+PATCH	/providers/{provider_slug}/endpoints/{endpoint_id}/video-input	providers endpoints video-input	write	ordinary	-	-	-
+GET	/providers/{provider_slug}/endpoints/{endpoint_id}/routing	providers endpoints routing	read	ordinary	-	-	-
+GET	/providers/{provider_slug}/abuse-reports	providers abuse-reports list	read	ordinary	-	-	-
+POST	/providers/{provider_slug}/abuse-reports	providers abuse-reports create	write	ordinary	-	-	-
+POST	/providers/{provider_slug}/abuse-reports/validate	providers abuse-reports validate	read	ordinary	-	-	-
+GET	/providers/{provider_slug}/members	providers members list	read	ordinary	-	-	-
+POST	/providers/{provider_slug}/members	providers members add	write	ordinary	-	-	-
+DELETE	/providers/{provider_slug}/members/{member_id}	providers members remove	write	ordinary	-	-	-
+GET	/providers/{provider_slug}/invites	providers invites list	read	ordinary	-	-	-
+DELETE	/providers/{provider_slug}/invites/{invite_id}	providers invites delete	write	ordinary	-	-	-
