@@ -16,11 +16,13 @@ import collections, functools, json, re, sys
 rows = [json.loads(line) for line in open(sys.argv[1])]
 guides = json.load(open(sys.argv[2]))
 lines = open(sys.argv[3]).read().split("\n")
-is_guide = lines[0].startswith("# OpenRouter") and any(line.startswith("Source: https://openrouter.ai/docs/") for line in lines)
+source = next((i for i, line in enumerate(lines) if line.startswith("Source: https://openrouter.ai/docs/")), None)
+if not lines[0].startswith("# OpenRouter") or source is None or not any(line.strip() for line in lines[source + 1:]):
+    sys.exit("expected OpenRouter documentation with source pages and content in llms-full.txt")
 HOLE = re.compile(r"\$?\{+[^}]*\}+|<[^>]+>|:[A-Za-z_]\w*|\$[A-Z_a-z]\w*")
 METHOD = re.compile(r"GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|TRACE")
 WORD = re.compile(
-    r"(?P<before>(?:" + METHOD.pattern + r")[\s|\"'\x60]+(?:https?://openrouter\.ai)?|(?:https?|wss)://(?:[\w-]+\.)?openrouter\.ai"
+    r"(?P<before>(?:" + METHOD.pattern + r")[\s|*\"'\x60]+(?:https?://openrouter\.ai)?|(?:https?|wss)://(?:[\w-]+\.)?openrouter\.ai"
     r"|(?:\}|BASE\w*|base\w*|URL\w*)[\"'\x60]?\s*\+?\s*[\"'\x60]?|(?<![\w./~@$%-]))"
     r"(?P<path>/[A-Za-z0-9_{$<:][\w{}$:.<>*?=&%,-]*(?:/[\w{}$:.<>*?=&%,-]+)*)")
 
@@ -43,8 +45,13 @@ known = set(table) | {plain(p) for p in guides["no_command"] if " " not in p}
 
 
 def lacks(method, path):
-    ways = [methods for one, methods in table.items() if route(one).fullmatch(path)]
-    return bool(ways) and (method, path) not in none and not any(method in methods for methods in ways)
+    if (method, path) in none:
+        return False
+    if path in table:
+        return method not in table[path]
+    matches = (one for one in table if route(one).fullmatch(path))
+    best = min(matches, key=lambda one: one.count("{}"), default=None)
+    return best is not None and method not in table[best]
 
 
 ours, others, page = collections.defaultdict(list), collections.Counter(), ""
@@ -74,6 +81,4 @@ for path, at in sorted(ours.items()):
     print(f"Unreviewed write, check guides.json and review.tsv: {path}  x{len(at)}  line {at[0][0]}  {at[0][1]}  {lines[at[0][0] - 1].strip()[:110]}")
 if "--all" in sys.argv:
     print("\n".join(f"{n:4} {p}" for p, n in sorted(others.items())))
-if not is_guide:
-    sys.exit("expected OpenRouter documentation with source pages in llms-full.txt")
 sys.exit(1 if ours else 0)

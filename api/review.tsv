@@ -9,7 +9,7 @@ GET	/api-key-tags/{key}	api-key-tags get	read	management	-	-	-
 PATCH	/api-key-tags/{key}	api-key-tags update	write	management	-	-	-
 POST	/api/alpha/decisions	alpha decisions create	write	ordinary	money	-	-
 POST	/api/alpha/extractions	alpha extractions create	write	ordinary	money	-	-
-POST	/audio/speech	audio speech create	write	ordinary	money,link=url,link=tracks.url	-	-
+POST	/audio/speech	audio speech create	write	ordinary	money,open-link	-	-
 POST	/audio/speech/jobs	audio speech jobs create	write	ordinary	money	-	-
 GET	/audio/speech/jobs/{jobId}	audio speech jobs get	read	ordinary	text	-	-
 GET	/audio/speech/models	audio speech models list	read	none	-	-	-
@@ -17,8 +17,8 @@ GET	/audio/speech/models/{author}/{slug}	audio speech models get	read	none	-	-	-
 POST	/audio/transcriptions	audio transcriptions create	write	ordinary	money	-	-
 GET	/audio/transcriptions/models	audio transcriptions models list	read	none	-	-	-
 GET	/audio/transcriptions/models/{author}/{slug}	audio transcriptions models get	read	none	-	-	-
-POST	/auth/keys	auth keys exchange	write	none	person,gives-secret=key	-	-
-POST	/auth/keys/code	auth keys code	write	browser	person	-	-
+POST	/auth/keys	auth keys exchange	write	none	gives-secret=key,takes-secret=code,takes-secret=code_verifier	-	-
+POST	/auth/keys/code	auth keys code	write	browser	gives-secret=data.id	-	-
 GET	/batches	batches list	read	ordinary	-	-	-
 POST	/batches	batches create	write	ordinary	money	-	-
 DELETE	/batches/{id}	batches delete	write	ordinary	-	-	-
@@ -119,7 +119,7 @@ GET	/images/models	images models list	read	either	-	-	-
 GET	/images/models/{author}/{slug}/endpoints	images models endpoints	read	either	-	-	-
 GET	/key	key get	read	either	-	-	About the login this command uses, not the key a chat's model runs on: find that one with keys list.
 GET	/keys	keys list	read	management	-	-	One workspace, the default unless you give --workspace-id; workspaces list has the ids. 100 a page: --all gets every page. Without --include-disabled true and --include-expired true those are left out. Keys for managing the account and keys made by signing in through an app are never here. limit null means no limit. usage_daily is today in UTC, in dollars of credit.
-POST	/keys	keys create	write	management	gives-secret=key	-	OpenRouter shows a new key once, in the answer to this. Nobody could read it here, so this refuses. Make keys on the website.
+POST	/keys	keys create	write	management	gives-secret=key	-	The new key is in key, and OpenRouter shows it only this once. The other keys commands take its data.hash.
 DELETE	/keys/{hash}	keys delete	write	management	-	-	-
 GET	/keys/{hash}	keys get	read	management	-	-	-
 PATCH	/keys/{hash}	keys update	write	management	-	-	--limit sets the limit in dollars, up or down; null removes it. --limit-reset null stops it from starting over.
@@ -130,12 +130,12 @@ GET	/models/{author}/{slug}/endpoints	models endpoints	read	either	-	models prov
 GET	/models/count	models count	read	none	-	-	-
 GET	/models/user	models user	read	either	-	-	Only what this login's settings and guardrails allow. An empty list says nothing about the catalogue.
 GET	/oauth/jwks	oauth jwks	read	none	-	-	-
-POST	/oauth/token	oauth token	write	none	person,gives-secret=access_token	-	-
-GET	/observability/destinations	observability destinations list	read	management	masked-secret	-	-
-POST	/observability/destinations	observability destinations create	write	management	masked-secret,takes-secret=config.accessKeyId,takes-secret=config.apiKey,takes-secret=config.dsn,takes-secret=config.headers,takes-secret=config.licenseKey,takes-secret=config.password,takes-secret=config.secretAccessKey,takes-secret=config.secretKey,takes-secret=config.sessionToken,takes-secret=config.spaceKey,takes-secret=config.token	-	-
+POST	/oauth/token	oauth token	write	none	gives-secret=access_token,takes-secret=subject_token	-	-
+GET	/observability/destinations	observability destinations list	read	management	-	-	-
+POST	/observability/destinations	observability destinations create	write	management	takes-secret=config	-	-
 DELETE	/observability/destinations/{id}	observability destinations delete	write	management	-	-	-
-GET	/observability/destinations/{id}	observability destinations get	read	management	masked-secret	-	-
-PATCH	/observability/destinations/{id}	observability destinations update	write	management	masked-secret,takes-secret=config.accessKeyId,takes-secret=config.apiKey,takes-secret=config.dsn,takes-secret=config.headers,takes-secret=config.licenseKey,takes-secret=config.password,takes-secret=config.secretAccessKey,takes-secret=config.secretKey,takes-secret=config.sessionToken,takes-secret=config.spaceKey,takes-secret=config.token	-	-
+GET	/observability/destinations/{id}	observability destinations get	read	management	-	-	-
+PATCH	/observability/destinations/{id}	observability destinations update	write	management	takes-secret=config	-	-
 GET	/organization/members	organization members list	read	management	-	org members,members	For each workspace: workspaces members list.
 GET	/organization/settings	organization settings get	read	management	-	-	-
 PATCH	/organization/settings	organization settings update	write	management	-	-	-

@@ -55,8 +55,8 @@ def table(path):
         name = f"{row['method']} {row['path']}"
         if name in rows:
             raise ValueError(f"duplicate operation in {path}: {name}")
-        if not isinstance(row.get("hide"), list) or not isinstance(row.get("args"), list):
-            raise ValueError(f"expected hide and args lists for {name} in {path}")
+        if not isinstance(row.get("args"), list):
+            raise ValueError(f"expected an args list for {name} in {path}")
         rows[name] = row
     if not rows:
         raise ValueError(f"{path} is empty")
@@ -74,13 +74,11 @@ def flags(name, args):
 
 
 def compare(before, after):
-    hidden, changes, descriptions = [], [], []
+    changes, descriptions = [], []
     for name in sorted(before.keys() | after.keys()):
         old, new = before.get(name, {}), after.get(name, {})
         if not old or not new:
             changes.append(f"{'Added' if new else 'Removed'} {name}")
-            if (old or new)["hide"]:
-                hidden.append(f"{name} hide: {old.get('hide', [])} -> {new.get('hide', [])}")
             continue
         left, right = flags(name, old.pop("args")), flags(name, new.pop("args"))
         if left.keys() == right.keys() and list(left) != list(right):
@@ -96,13 +94,10 @@ def compare(before, after):
                 if key == "about" and isinstance(a.get(key, ""), str) and isinstance(b.get(key, ""), str):
                     descriptions.append(f"{label} about changed (description only)")
                 else:
-                    reports = hidden if key == "hide" else changes
-                    reports.append(f"{label} {key}: {a.get(key, '<absent>')} -> {b.get(key, '<absent>')}")
-    if hidden:
-        print("Review the operator's settings for hidden answer fields first.")
-    for line in hidden + changes + descriptions:
+                    changes.append(f"{label} {key}: {a.get(key, '<absent>')} -> {b.get(key, '<absent>')}")
+    for line in changes + descriptions:
         print(line)
-    return bool(hidden or changes)
+    return bool(changes)
 
 
 def run(folder, script, *args):

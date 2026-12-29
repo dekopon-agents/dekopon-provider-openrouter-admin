@@ -95,8 +95,8 @@
 ],
 "no_command": {
 "/api/alpha/realtime": "a live voice line (WebSocket), which a command that ends can't hold",
-"/api/v1/videos/media/{}": "a signed link; it opens without a key, so the provider hides it",
-"/api/v1/audio/speech/media/{}": "a signed link; it opens without a key, so the provider hides it",
+"/api/v1/videos/media/{}": "a signed link that another answer gives; it opens without a key",
+"/api/v1/audio/speech/media/{}": "a signed link that another answer gives; it opens without a key",
 "/api/v1/provisioning/oauth/token": "called by the payment service when linking an account",
 "/api/v1/cursor": "a base address for an editor; it takes chat completions",
 "/api/v1/interns": "removed from the API, with everything under it",

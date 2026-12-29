@@ -18,11 +18,6 @@ SHARED = ("json", "all", "param", "header", "body", "help", "http-referer", "x-o
 SENT_AS = {"application/json": "json", "multipart/form-data": "multipart", "application/x-www-form-urlencoded": "form"}
 PEOPLE = {"email", "first_name", "last_name", "login", "slack_user_id", "user_id", "creator_user_id", "assigned_by",
           "member_ids", "overridden_member_ids", "allowed_user_ids", "external_user", "user"}
-# Fields of an answer that hold a secret, or may show part of one: the first anywhere, the second in the settings of a
-# place OpenRouter sends traces to. OpenRouter covers those itself, but doesn't say how much of each.
-SECRET = {"accesstoken", "apikey", "authorization", "clientsecret", "downloadurl", "password", "privatekey",
-          "refreshtoken", "secret", "secretaccesskey", "secretkey", "sessiontoken"}
-SETTING = {"accesskeyid", "dsn", "headers", "licensekey", "serviceaccountjson", "spacekey", "token"}
 
 
 def unique(pairs):
@@ -57,10 +52,13 @@ params = doc["components"].get("parameters", {})
 def follow(node, table=schemas):
     seen = set()
     while isinstance(node, dict) and "$ref" in node:
-        if node["$ref"] in seen:
-            sys.exit(f"circular reference: {node['$ref']}")
-        seen.add(node["$ref"])
-        node = table[node["$ref"].rsplit("/", 1)[-1]]
+        ref = node["$ref"]
+        if not isinstance(ref, str) or ref.rsplit("/", 1)[-1] not in table:
+            sys.exit(f"unresolved reference in openapi.json: {ref}")
+        if ref in seen:
+            sys.exit(f"circular reference: {ref}")
+        seen.add(ref)
+        node = table[ref.rsplit("/", 1)[-1]]
     return node
 
 
@@ -326,12 +324,15 @@ for (method, path), (operation, item) in described.items():
         if way == "multipart" and any(kinds(v) == {"array"} and not n.endswith("[]") for n, v in inside.items()):
             trouble.append(f"a list in a form without []: {method} {path}")
         # The runner repeats NAME[] in a form where JSON has a list; the command has one flag for both.
-        inside = {n.removesuffix("[]"): v for n, v in inside.items()}
         need = [n.removesuffix("[]") for n in inside if n in required(content["schema"])]
+        inside = {n.removesuffix("[]"): v for n, v in inside.items()}
         sends.append({"as": way, "need": need})
         for name, value in inside.items():
             known = [a for a in args if a["name"] == name and a["in"] == "body"]
             if known:
+                options = choices(value)
+                if options != known[0].get("choices", []):
+                    trouble.append(f"{method} {path} --{flag(name)} choices differ for {media}: {options}")
                 known[0].pop("only", None)
                 continue
             args.append(argument(name, "body", value, name in need and len(bodies) == 1, None))
@@ -353,39 +354,25 @@ for (method, path), (operation, item) in described.items():
         marks.append("guide-only")
     else:
         base = (item.get("servers") or operation.get("servers") or doc["servers"])[0]["url"].replace("https://openrouter.ai", "")
-    # What to hide and who is named come from the answer itself, so a new field can't be missed by hand.
-    hide = [m.split("=")[1] for m in marks if m.startswith("gives-secret=")]
-    told_by_guides = [m.split("=")[1] for m in marks if m.startswith("link=")]
-    if told_by_guides:
-        marks = [m for m in marks if not m.startswith("link=")] + ["open-link"]
-    returned_fields = set()
+    # Links and people come from the answer itself, so a new field can't be missed by hand.
+    given = set()
     for code, reply in operation["responses"].items():
         if code.startswith("2"):
             for content in reply.get("content", {}).values():
                 for where, about in returned(content.get("schema", {})):
-                    dotted = ".".join(where)
-                    returned_fields.add(dotted)
-                    bare = re.sub("[^a-z0-9]", "", where[-1].lower())
-                    if bare in ("signedurl", "signedurls", "presignedurl", "presignedurls") or re.search(
-                            r"\b(?:pre-?)?signed (download )?(urls?|links?)\b|signed and time-limited|treat it like a secret", about, re.I):
-                        if "open-link" not in marks:
-                            marks.append("open-link")
-                        if dotted not in hide:
-                            hide.append(dotted)
-                    secret = bare in SECRET or "config" in where and bare in SETTING
-                    if f"gives-secret={dotted}" not in marks and (secret or re.search(
-                            r"^(?:(?:the|an?|your) )?(?:client secret|secret (?:key|value)|private key|access token|refresh token)\b", about, re.I)):
-                        marks += [] if "masked-secret" in marks else ["masked-secret"]
-                        hide += [] if dotted in hide else [dotted]
+                    given.add(".".join(where))
+                    if re.search(r"signed (download )?urls?\b|signed and time-limited|treat it like a secret", about, re.I) and "unsigned" not in where[-1] and "open-link" not in marks:
+                        marks.append("open-link")
                     if (where[-1] in PEOPLE or where[-1].endswith("_by") and "user id" in about.lower()) and "people" not in marks:
                         marks.append("people")
-    for path_ in hide:
-        if path_ not in returned_fields:
-            trouble.append(f"no such field to hide: {method} {path} {path_}")
-    hide.extend(field for field in told_by_guides if field not in hide)
+    typed = {".".join(where) for content in bodies.values() for where, _ in returned(content["schema"])}
+    for mark, fields_ in (("takes-secret", typed), ("gives-secret", given)):
+        for field in (m.split("=")[1] for m in marks if m.startswith(mark + "=")):
+            if field not in fields_:
+                trouble.append(f"no such field: {method} {path} {mark}={field}")
     row = {"command": command, "also": also, "method": method, "path": base + path, "access": access, "key": key,
            "marks": sorted(marks), "about": words(operation.get("summary"), 160), "note": note, "args": args,
-           "sends": sends, "hide": hide, "answers": types, "form": form, "fields": names}
+           "sends": sends, "answers": types, "form": form, "fields": names}
     queries = [a["name"] for a in args if a["in"] == "query"]
     turns = [n for n in ("offset", "cursor", "after") if n in queries]
     if turns:
@@ -410,19 +397,17 @@ with open(sys.argv[4], "w") as out:
         out.write(json.dumps(r, ensure_ascii=False, separators=(",", ":")) + "\n")
 
 SAY = {"money": "spends money", "text": "prompt, answer or file text", "people": "personal data",
-       "masked-secret": "may show part of a secret; we hide it",
-       "open-link": "returns a link that opens without a key; we hide it", "quote": "answers with a request for payment",
+       "open-link": "returns a link that opens without a key", "quote": "answers with a request for payment",
        "elsewhere": "the file is on another host", "get-that-writes": "a GET that creates what it reads",
        "test-request": "can send a live test request to your endpoint", "retired": "retired: always answers 410",
-       "person": "a step of a person's sign-in; the command says why it refuses",
        "guide-only": "in the guides, not in the description", "unreviewed": "nobody has classed it yet"}
 
 
 def say(mark):
     kind, _, where = mark.partition("=")
     if kind == "takes-secret":
-        return f"`{where}` is a secret, so the command refuses it"
-    return f"returns a secret (`{where}`); we hide it" if kind == "gives-secret" else SAY[mark]
+        return f"takes a secret in `{where}`"
+    return f"returns a secret in `{where}`" if kind == "gives-secret" else SAY[mark]
 
 
 def cell(text):
@@ -469,6 +454,6 @@ Made by \x60operations.py\x60 from \x60https://openrouter.ai/openapi.json\x60, S
 
 print(len(rows), "operations;", len(listed), "described;", "args", sum(len(r["args"]) for r in rows))
 print("read", count(lambda r: r["access"] == "read"), "write", count(lambda r: r["access"] == "write"),
-      {m: has(m) for m in list(SAY) + ["gives-secret"]})
+      {m: has(m) for m in list(SAY) + ["gives-secret", "takes-secret"]})
 if trouble:
     sys.exit("\n".join(trouble))
