@@ -43,6 +43,18 @@ impl From<String> for Failed {
     }
 }
 
+impl From<std::io::Error> for Failed {
+    fn from(error: std::io::Error) -> Self {
+        Self::answer(&format!("Could not transfer the reply: {error}"))
+    }
+}
+
+impl From<dekopon_provider_sdk::asset::AssetError> for Failed {
+    fn from(error: dekopon_provider_sdk::asset::AssetError) -> Self {
+        Self::answer(&format!("Could not transfer the reply: {error}"))
+    }
+}
+
 impl Failed {
     pub fn answer(text: &str) -> Self {
         Self {
@@ -133,22 +145,7 @@ pub fn judge(
         _ => &empty,
     };
     if (200..300).contains(&status) {
-        let events = answer.events();
-        let error = std::iter::once(value)
-            .chain(&events)
-            .find_map(|one| broke(one, writes))?;
-        return Some(Failed {
-            why: Why::Broke,
-            text: format!(
-                "OpenRouter answered, then said: {}. What came before that is printed above{}.",
-                said(error),
-                if writes {
-                    ", and may have been charged"
-                } else {
-                    ""
-                }
-            ),
-        });
+        return service_error(value, writes);
     }
 
     let header = |name: &str| {
@@ -243,14 +240,37 @@ pub fn judge(
     })
 }
 
+pub fn service_error(value: &Value, writes: bool) -> Option<Failed> {
+    let error = broke(value, writes)?;
+    Some(event_error(error, writes))
+}
+
+pub fn event_error(error: &Value, writes: bool) -> Failed {
+    Failed::answer(&format!(
+        "OpenRouter answered, then said: {}.{}",
+        said(error),
+        if writes {
+            " The request may have been charged. Check before repeating it."
+        } else {
+            ""
+        }
+    ))
+}
+
 fn broke(value: &Value, writes: bool) -> Option<&Value> {
     let kind = value["type"].as_str().unwrap_or_default();
     if kind == "error" || kind == "response.failed" {
-        return Some(if value["error"].is_null() {
-            &value["response"]["error"]
-        } else {
-            &value["error"]
-        });
+        return Some(
+            value
+                .get("error")
+                .filter(|error| !error.is_null())
+                .or_else(|| {
+                    value["response"]
+                        .get("error")
+                        .filter(|error| !error.is_null())
+                })
+                .unwrap_or(value),
+        );
     }
     if !value["error"].is_null() && (writes || value["status"].is_null()) {
         return Some(&value["error"]);

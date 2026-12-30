@@ -68,9 +68,10 @@ pub fn command() -> Command {
                 .arg(
                     Arg::new("+file")
                         .long("file")
-                        .value_name("NAME")
-                        .help("Name for the uploaded file piped in on stdin"),
+                        .value_name("NAME|chat-asset:N")
+                        .help(FILE),
                 )
+                .arg(file_name())
                 .arg(all()),
         )
 }
@@ -110,6 +111,15 @@ fn below(group: &'static Group) -> Vec<String> {
     all
 }
 
+const FILE: &str = "Use an unquoted chat-asset:3, or give a name and pipe the bytes in.";
+
+fn file_name() -> Arg {
+    Arg::new("+file-name")
+        .long("file-name")
+        .value_name("NAME")
+        .help("Override the upload name, e.g. --file chat-asset:3 --file-name sample.wav")
+}
+
 fn shared(command: Command) -> Command {
     let pair = |id, name, help| {
         Arg::new(id)
@@ -125,6 +135,8 @@ fn shared(command: Command) -> Command {
                 .action(ArgAction::SetTrue)
                 .help("One JSON value on one line, whatever the answer is"),
         )
+        .arg(Arg::new("+save").long("save").action(ArgAction::SetTrue)
+            .help("Attach the exact reply to this chat within its file limit and print a JSON receipt. Omit --all."))
         .arg(pair("+param", "param", "A query value with no flag here"))
         .arg(pair("+header", "header", "A header with no flag here"))
         .arg(
@@ -184,6 +196,9 @@ fn leaf(command: Command, index: usize) -> Command {
         if argument.place == Place::Path {
             usage += &format!(" {}", argument.name.to_uppercase());
         }
+        if argument.kind == Kind::File {
+            command = command.arg(file_name());
+        }
         command = command.arg(arg(argument));
     }
     if let Some(argument) = in_place(operation) {
@@ -218,7 +233,7 @@ fn arg(argument: &'static Argument) -> Arg {
         Kind::Strings => "A,B",
         Kind::Json => "JSON",
         Kind::TextOrJson => "TEXT|JSON",
-        Kind::File => "NAME",
+        Kind::File => "NAME|chat-asset:N",
     }
     .to_owned();
     if argument.null {
@@ -229,7 +244,7 @@ fn arg(argument: &'static Argument) -> Arg {
         help.push("[required]".to_owned());
     }
     if argument.kind == Kind::File {
-        help.push("What to call the file. Its bytes are piped in.".to_owned());
+        help.push(FILE.to_owned());
     }
     help.push(argument.about.clone());
     if !argument.choices.is_empty() {
@@ -298,6 +313,9 @@ fn after(operation: &Operation) -> String {
         };
         after += &format!("{label}: {}\n", operation.fields.join(", "));
     }
+    if operation.path == crate::events::SPEECH {
+        after += "--stream-format sse attaches one complete recording. Add --timestamp-granularities word to print timings. --json or --save includes them in the receipt.\n";
+    }
     if !operation.note.is_empty() {
         after += &format!("{}\n", operation.note);
     }
@@ -358,12 +376,11 @@ Every operation of the OpenRouter API.
   openrouter credits                       dollars left (total_credits - total_usage)
   openrouter keys list --all               one workspace's keys and their limits
   openrouter workspaces list               the ids that --workspace-id takes
-  openrouter keys get HASH                 one key’s limit and usage
   openrouter usage --help                  who or what spent most, today or any day
   openrouter models prices AUTHOR/SLUG     each provider's price for a model
   openrouter generation ID                 what one request cost
-  openrouter members                       who is in the account
-  openrouter keys guardrails               which guardrail is on which key
+  openrouter endpoints zdr --save          attach one reply within the file limit (omit --all)
+  openrouter files create --file chat-asset:3  [write] upload file 3, or pipe bytes with --file NAME
   openrouter GROUP [VERB] --help           a group's commands or a command's flags
   openrouter api GET /api/v1/keys          any path, by hand
 
@@ -378,7 +395,7 @@ Commands marked [write] can change the account or spend credit.
 Unlisted api calls count as writes. Arguments and answers, including secrets, stay in the chat.
 Money is in US dollars. Model prices are per token. Days are UTC.
 Many lists cover one workspace and one page. Read what's printed after them.
-Pipe OpenRouter's full JSON to jq. --json puts any answer on one line.
+Pipe full replies. --json prints one line, saving binary replies to chat.
 Flags are OpenRouter's own names, with - for _. A list is a,b or [\"a\",\"b\"].
 For text starting with a dash, use = as in --name=--help.
 Exit 2 means invalid input. Nothing was sent. Exit 1 means refusal. For 75, wait.

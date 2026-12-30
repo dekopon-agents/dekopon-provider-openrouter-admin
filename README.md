@@ -45,7 +45,11 @@ Returns a secret — `keys create`, `auth keys code`, `auth keys exchange`, `oau
 
 ## Limits
 
-Pipe bytes to an upload, for example `openrouter files create --file sample.txt` with stdin redirected from a file. The command buffers responses, including streams. The broker refuses responses over the grant's byte limit. Read the notes after a list for omitted workspaces, filters and further pages.
+Both `files create` and `audio transcriptions create` accept `--file chat-asset:3` or piped bytes with `--file sample.txt`. A numbered file keeps its media type. Use `--file-name NAME` to override the generated name.
+
+`openrouter endpoints zdr --save` attaches the exact reply and prints a JSON receipt. Save one page at a time. Without `--save`, pipe the displayed answer or use `--json` for one line. Binary `--json` attaches a file. Speech events produce one recording with timings on stdout. The broker spools the response before the command reads it. Both the HTTP and file limits apply to saves. An incomplete stream leaves no attachment.
+
+Read the notes after a list for omitted workspaces, filters and further pages.
 
 Live voice, paying for credit (which needs a wallet), IDs that require path escaping and website-only features are unavailable. `auth keys code` sends the request, but OpenRouter answers only for a person signed in on its website. `alpha 3d content` prints a redirect address. The host strips its signature, so the 3D file can't be opened here.
 

@@ -17,6 +17,12 @@ For keys with no limit, run `openrouter workspaces list --all`. For each workspa
 `openrouter keys list --workspace-id ID --all --include-disabled true --include-expired true --json | jq '.data[] | select(.limit == null)'`.
 Management keys and keys made by signing in through an app are never listed.
 
+Use `openrouter endpoints zdr --save` to attach the exact reply within the HTTP and chat file limits. Save one page at a time without `--all`.
+Pipe full answers with `openrouter endpoints zdr | jq '.data | length'`. `--json` prints one line and saves binary replies to chat.
+Writes can change the account or cost credit. With permission, use `openrouter files create --file chat-asset:3` or `printf hello | openrouter files create --file sample.txt`.
+Both forms also work for `openrouter audio transcriptions create --model MODEL --file chat-asset:3 --file-name sample.wav`. Leave the chat reference unquoted. Omit `--file-name` for a name based on the number and media type.
+`openrouter audio speech create --model MODEL --input hello --stream-format sse --timestamp-granularities word --json` saves one complete recording and includes timings in the receipt. An error or missing completion leaves no file. Check charges before repeating a request.
+
 Secrets supplied and returned both stay in the chat. File links can open without a login.
 
 Takes a secret — `auth keys exchange`, `byok create`, `byok update`, `messages create`, `oauth token`, `observability destinations create`, `observability destinations update`, `presets create-from-messages`, `presets create-from-responses`, `responses create`, `vault secrets set`, `vault interns secrets set`.

@@ -1,19 +1,20 @@
+mod events;
 mod fail;
+mod files;
 mod grammar;
 mod send;
 mod show;
 pub mod table;
 
-use base64::{Engine, engine::general_purpose::STANDARD};
 use clap::{ArgMatches, Command, CommandFactory, FromArgMatches, error::ErrorKind};
-use dekopon_provider_sdk::asset::Encoding;
 use dekopon_provider_sdk::provider::{
-    Assets, Clock, Http, Proposal, Provider, Row, Rows, Stdout, Table, Usage, stdin,
+    Assets, Clock, Http, Proposal, Provider, Row, Rows, Stdout, StreamedResponse, Table, Usage,
+    stdin,
 };
 use fail::Failed;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use show::Answer;
 use std::io::{Read, Write};
 use table::{Method, OPERATIONS, Operation, Place, ROWS};
@@ -46,6 +47,12 @@ pub struct Call {
     /// One JSON value on one line, whatever the answer is
     #[serde(default)]
     pub json: bool,
+    /// Attach this reply to the chat
+    #[serde(default)]
+    pub save: bool,
+    /// Name for a multipart upload
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_name: Option<String>,
     /// Every page
     #[serde(default)]
     pub all: bool,
@@ -111,6 +118,12 @@ fn read(matches: &ArgMatches) -> Result<(&'static Row, Call), Failed> {
         headers: many("+header"),
         body: one("+body").cloned(),
         json: at.get_flag("+json"),
+        save: at.get_flag("+save"),
+        file_name: at
+            .ids()
+            .find(|id| *id == "+file-name")
+            .and_then(|id| one(id.as_str()))
+            .cloned(),
         all: at.ids().any(|id| id == "+all") && at.get_flag("+all"),
         ..Call::default()
     };
@@ -143,7 +156,7 @@ fn read(matches: &ArgMatches) -> Result<(&'static Row, Call), Failed> {
     send::sort(operation, &mut call);
     if !send::reads_stdin(operation, &call) {
         // The same check runs again with the request; here it answers before anyone is asked.
-        send::build(operation, &call, None)?;
+        send::build(operation, &call, send::Input::Check)?;
     }
     Ok((&ROWS[index], call))
 }
@@ -255,7 +268,14 @@ impl Rows for Operations {
             }
             _ => None,
         };
-        let mut sending = send::build(operation, &call, piped)?;
+        let mut sending = send::build(
+            operation,
+            &call,
+            send::Input::Run {
+                assets: &assets,
+                piped,
+            },
+        )?;
         let turns = operation
             .and_then(|operation| operation.turns)
             .filter(|_| call.all);
@@ -263,16 +283,38 @@ impl Rows for Operations {
         for page in 1.. {
             let request = sending.request()?;
             let response = http
-                .send(request)
+                .stream(request)
                 .map_err(|error| Failed::unanswered(&error, writes))?;
-            let media = response
-                .headers
-                .iter()
-                .find(|header| header.name.eq_ignore_ascii_case("content-type"));
-            let media = media
-                .map(|header| String::from_utf8_lossy(&header.value).into_owned())
-                .unwrap_or_default();
-            let mut answer = Answer::read(&media, response.body);
+            let media = header(&response, "content-type")?;
+            let kind = files::essence(media);
+            let success = (200..300).contains(&response.status);
+            let download =
+                success && operation.is_some_and(|op| op.answers == ["application/octet-stream"]);
+            if success && turns.is_none() {
+                if !download && kind == "text/event-stream" {
+                    return events::receive(operation, &call, &response, &assets, out);
+                }
+                let json = kind.is_empty() || kind.contains("json");
+                let binary = !json && !kind.starts_with("text/");
+                if call.save || (call.json && binary) {
+                    if json && !download {
+                        show::saved_notes(operation, &response.body, &sending.query)?;
+                    }
+                    return files::save(&response.body, media, &assets, out);
+                }
+                if !json && !call.json && response.body.info().stored_bytes != Some(0) {
+                    return files::copy(files::Reader::new(&response.body), |bytes| {
+                        Ok(out.write_all(bytes)?)
+                    });
+                }
+            }
+            let mut answer = Answer::read(media, response.body.read_all()?);
+            if success && turns.is_none() && call.json && matches!(answer, Answer::Bytes(_)) {
+                return files::save(&response.body, media, &assets, out);
+            }
+            if download {
+                return Ok(answer.print(call.json, out)?);
+            }
             let mut failed = fail::judge(
                 operation,
                 writes,
@@ -285,7 +327,16 @@ impl Rows for Operations {
                 && (turns.is_some() || failed.as_ref().is_none_or(Failed::has_an_answer))
             {
                 if page == 1 {
-                    for note in show::notes(operation, value, &sending.query, turns.is_none()) {
+                    for note in show::notes(
+                        operation,
+                        value,
+                        &sending.query,
+                        value["data"]
+                            .as_array()
+                            .filter(|_| turns.is_none())
+                            .map(Vec::len),
+                        false,
+                    ) {
                         tell(&note);
                     }
                 }
@@ -328,17 +379,25 @@ impl Rows for Operations {
                         response.status
                     ));
                 }
-                let printed = match &answer {
-                    Answer::Bytes { media, bytes } if call.json => saved(&assets, media, bytes),
-                    answer => answer.print(call.json),
-                };
-                out.write_all(&printed)
-                    .map_err(|error| Failed::words(error.to_string()))?;
+                answer.print(call.json, out)?;
             }
             return failed.map_or(Ok(()), Err);
         }
         Ok(())
     }
+}
+
+fn header<'a>(response: &'a StreamedResponse, name: &str) -> Result<&'a str, Failed> {
+    let Some(header) = response
+        .headers
+        .iter()
+        .find(|h| h.name.eq_ignore_ascii_case(name))
+    else {
+        return Ok("");
+    };
+    std::str::from_utf8(&header.value)
+        .map(str::trim)
+        .map_err(|error| Failed::answer(&format!("Invalid {name} header: {error}")))
 }
 
 fn tell(line: &str) {
@@ -349,21 +408,6 @@ fn tell(line: &str) {
     ));
     #[cfg(not(target_arch = "wasm32"))]
     eprintln!("{line}");
-}
-
-fn saved(assets: &Assets, media: &str, bytes: &[u8]) -> Vec<u8> {
-    let kept = assets
-        .allocate(media, Encoding::Identity)
-        .and_then(|writer| writer.write_all(bytes).and_then(|()| assets.attach(writer)));
-    let said = match kept {
-        // The gateway gives the file its number in the chat after this.
-        Ok(_) => json!({"content_type": media, "bytes": bytes.len(), "saved": true}),
-        // It may have been paid for, so it is never dropped.
-        Err(error) => {
-            json!({"content_type": media, "bytes": bytes.len(), "saved": false, "why": error.to_string(), "base64": STANDARD.encode(bytes)})
-        }
-    };
-    format!("{said}\n").into_bytes()
 }
 
 dekopon_provider_sdk::export!(OpenRouter);
