@@ -50,6 +50,7 @@ pub fn notes(
     value: &Value,
     asked: &[(String, String)],
     page_size: Option<usize>,
+    saving: bool,
 ) -> Vec<String> {
     let mut notes = Vec::new();
     let gave = |name: &str| {
@@ -77,8 +78,9 @@ pub fn notes(
             .find(|(known, _)| TURNS.contains(&&**known) && known != name)
             .map(|(known, _)| format!(" in place of --{}", known.replace('_', "-")))
             .unwrap_or_default();
+        let all = if saving { "" } else { ", or --all" };
         notes.push(format!(
-            "{here}{of} here. {sure}: add --{} {next}{instead}, or --all.",
+            "{here}{of} here. {sure}: add --{} {next}{instead}{all}.",
             name.replace('_', "-")
         ));
     }
@@ -271,7 +273,7 @@ pub fn saved_notes(
         Err(_) => return Ok(()),
     };
     if let Some(op) = operation {
-        for note in notes(op, &summary.fields, query, summary.count)
+        for note in notes(op, &summary.fields, query, summary.count, true)
             .into_iter()
             .chain(warnings(&summary.fields))
         {

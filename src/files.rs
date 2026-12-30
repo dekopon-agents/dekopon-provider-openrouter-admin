@@ -10,11 +10,11 @@ pub fn name(reference: &str, media: &str) -> String {
     let kind = essence(media);
     let extension = match kind.as_str() {
         "application/octet-stream" => "bin",
-        "audio/mpeg" => "mp3",
+        "audio/mpeg" | "audio/mp3" => "mp3",
         "audio/ogg" => "ogg",
         "audio/webm" | "video/webm" => "webm",
         "video/mp4" => "mp4",
-        "audio/mp4" => "m4a",
+        "audio/mp4" | "audio/x-m4a" => "m4a",
         "audio/wav" | "audio/x-wav" => "wav",
         "image/jpeg" => "jpg",
         "text/plain" => "txt",

@@ -288,14 +288,16 @@ impl Rows for Operations {
             let media = header(&response, "content-type")?;
             let kind = files::essence(media);
             let success = (200..300).contains(&response.status);
+            let download =
+                success && operation.is_some_and(|op| op.answers == ["application/octet-stream"]);
             if success && turns.is_none() {
-                if kind == "text/event-stream" {
+                if !download && kind == "text/event-stream" {
                     return events::receive(operation, &call, &response, &assets, out);
                 }
                 let json = kind.is_empty() || kind.contains("json");
                 let binary = !json && !kind.starts_with("text/");
                 if call.save || (call.json && binary) {
-                    if json {
+                    if json && !download {
                         show::saved_notes(operation, &response.body, &sending.query)?;
                     }
                     return files::save(&response.body, media, &assets, out);
@@ -309,6 +311,9 @@ impl Rows for Operations {
             let mut answer = Answer::read(media, response.body.read_all()?);
             if success && turns.is_none() && call.json && matches!(answer, Answer::Bytes(_)) {
                 return files::save(&response.body, media, &assets, out);
+            }
+            if download {
+                return Ok(answer.print(call.json, out)?);
             }
             let mut failed = fail::judge(
                 operation,
@@ -330,6 +335,7 @@ impl Rows for Operations {
                             .as_array()
                             .filter(|_| turns.is_none())
                             .map(Vec::len),
+                        false,
                     ) {
                         tell(&note);
                     }

@@ -1805,6 +1805,8 @@ fn chat_and_piped_uploads_share_the_multipart_form() {
             ("clip.wav", "application/octet-stream", "clip.wav"),
             ("chat-asset:3", "audio/wav", "chat-asset-3.wav"),
             ("chat-asset:3", "audio/mpeg", "chat-asset-3.mp3"),
+            ("chat-asset:3", "audio/mp3", "chat-asset-3.mp3"),
+            ("chat-asset:3", "audio/x-m4a", "chat-asset-3.m4a"),
             (
                 "chat-asset:3 --file-name other.wav",
                 "audio/wav",
@@ -1889,6 +1891,7 @@ fn saves_are_verbatim_and_pipes_keep_their_format() {
         json!({"data":[1],"total_count":2,"meta":{"warnings":["try again"],"truncated":true}});
     let done = get(&["keys", "list", "--save"], "/api/v1/keys", body.clone());
     done.saved(JSON.1, body.to_string().as_bytes());
+    assert!(!done.err.contains("--all"), "{}", done.err);
     for note in ["1 of 2", "--offset 1", "try again", "cut this short"] {
         assert!(done.err.contains(note), "{}", done.err);
     }
@@ -1901,6 +1904,42 @@ fn saves_are_verbatim_and_pipes_keep_their_format() {
         assert_eq!(done.status, 1);
         assert!(done.err.contains("unavailable"), "{}", done.err);
         done.unsaved();
+    }
+}
+
+#[test]
+fn downloaded_files_are_data_even_when_they_look_like_service_errors() {
+    for (command, path) in [
+        ("files content f", "/api/v1/files/f/content"),
+        (
+            "api GET /api/v1/containers/c/files/f/content",
+            "/api/v1/containers/c/files/f/content",
+        ),
+    ] {
+        for (header, bytes) in [
+            (JSON, r#"{"error":"my notes"}"#),
+            (SSE, "data: partial\n\n"),
+        ] {
+            for flag in ["--save", "--json", ""] {
+                let line = format!("{command} {flag}");
+                let done = exchange(
+                    &line.split_whitespace().collect::<Vec<_>>(),
+                    None,
+                    vec![(request("GET", path, &[], ""), reply(200, &[header], bytes))],
+                );
+                assert_eq!(done.status, 0, "{}", done.err);
+                if flag == "--save" {
+                    done.saved(header.1, bytes.as_bytes());
+                } else {
+                    assert!(done.out.contains(if header == JSON {
+                        "my notes"
+                    } else {
+                        "partial"
+                    }));
+                    done.unsaved();
+                }
+            }
+        }
     }
 }
 
@@ -2060,6 +2099,10 @@ fn speech_joins_independently_padded_deltas_only_on_done() {
             "data: {\"type\":\"speech.audio.delta\",\"audio\":\"!\"}\n\n",
             "Invalid speech.audio.delta",
         ),
+        (
+            "data: {\"type\":\"speech.audio.delta\",\n\ndata: {\"type\":\"speech.audio.done\"}\n\n",
+            "Invalid speech event",
+        ),
     ] {
         let body = format!("{partial}{ending}");
         for flags in [&[][..], &["--save"][..], &["--json"][..]] {
@@ -2123,10 +2166,83 @@ fn each_stream_needs_its_own_marker() {
         };
         let good = format!("event: {marker}\ndata: {{\"type\":\"{marker}\"}}\n\n");
         fetch(&good).saved(SSE.1, good.as_bytes());
+        if marker == "response.completed" {
+            let capped = "event: response.incomplete\ndata: {\"response\":{\"status\":\"incomplete\",\"incomplete_details\":null}}\n\n";
+            fetch(capped).saved(SSE.1, capped.as_bytes());
+        }
         let bad = fetch("data: [DONE]\n\n");
         assert_eq!(bad.status, 1);
         assert!(bad.err.contains(marker));
         bad.unsaved();
+    }
+}
+
+#[test]
+fn responses_report_why_generation_stopped_and_keep_the_terminal_event() {
+    let path = "/api/v1/responses";
+    let body = r#"{"input":"hi","max_output_tokens":16,"model":"m","stream":true}"#;
+    let delta = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"partial\"}\n\n";
+    let capped = json!({"type":"response.incomplete","response":{
+        "status":"incomplete","error":null,"incomplete_details":{"reason":"max_output_tokens"}
+    }});
+    let stream = format!("{delta}data: {capped}\n\ndata: [DONE]\n\n");
+    for (command, uri) in [
+        (
+            "responses create --model m --input hi --max-output-tokens 16 --stream true".to_owned(),
+            path,
+        ),
+        (format!("api POST {path} --body {body}"), path),
+        (
+            format!("presets create-from-responses demo --body {body}"),
+            "/api/v1/presets/demo/responses",
+        ),
+    ] {
+        for flag in ["", "--json", "--save"] {
+            let line = format!("{command} {flag}");
+            let fetch = |data: &str| {
+                exchange(
+                    &line.split_whitespace().collect::<Vec<_>>(),
+                    None,
+                    vec![(
+                        request("POST", uri, &[JSON], body),
+                        reply(200, &[SSE], data.as_bytes()),
+                    )],
+                )
+            };
+            let done = fetch(&stream);
+            assert!(done.err.contains("max_output_tokens"), "{}", done.err);
+            assert!(!done.err.contains("Missing completion"));
+            assert_eq!(done.status, 0, "{}", done.err);
+            match flag {
+                "--save" => {
+                    done.saved(SSE.1, stream.as_bytes());
+                }
+                "--json" => {
+                    assert_eq!(done.out.lines().count(), 1);
+                    let result: Value = serde_json::from_str(&done.out).unwrap();
+                    assert_eq!(result["events"][1], capped);
+                }
+                _ => assert_eq!(done.out, stream),
+            }
+            for (ending, reason) in [
+                ("", "Missing completion marker response.completed"),
+                (
+                    r#"data: {"type":"response.failed","response":{"error":{"message":"provider disconnected"}}}"#,
+                    "provider disconnected",
+                ),
+                (
+                    r#"data: {"type":"response.incomplete","response":{"error":{"message":"upstream error"}}}"#,
+                    "upstream error",
+                ),
+            ] {
+                let failed = fetch(&format!("{delta}{ending}"));
+                assert_eq!(failed.status, 1);
+                assert!(failed.err.contains(reason), "{}", failed.err);
+                assert_eq!(failed.err.contains("Missing completion"), ending.is_empty());
+                assert_eq!(failed.out.contains("partial"), flag != "--save");
+                failed.unsaved();
+            }
+        }
     }
 }
 

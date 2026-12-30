@@ -10,6 +10,7 @@ use serde_json::Value;
 use std::io::{BufRead, BufReader, Write};
 
 pub const SPEECH: &str = "/api/v1/audio/speech";
+const INCOMPLETE: &str = "response.incomplete";
 
 enum Stream {
     Chat,
@@ -20,13 +21,13 @@ enum Stream {
 }
 
 impl Stream {
-    fn marker(&self) -> &'static str {
+    fn markers(&self) -> &'static [&'static str] {
         match self {
-            Self::Chat => "[DONE]",
-            Self::Messages => "message_stop",
-            Self::Responses => "response.completed",
-            Self::Images => "image_generation.completed",
-            Self::Speech => "speech.audio.done",
+            Self::Chat => &["[DONE]"],
+            Self::Messages => &["message_stop"],
+            Self::Responses => &["response.completed", INCOMPLETE],
+            Self::Images => &["image_generation.completed"],
+            Self::Speech => &["speech.audio.done"],
         }
     }
 }
@@ -143,9 +144,16 @@ fn read_events(
         if payload == "[DONE]" {
             complete |= matches!(stream, Stream::Chat);
         } else if !payload.is_empty() || !named.is_empty() {
-            // Some providers also send plain text data.
-            let event: Value =
-                serde_json::from_str(payload).unwrap_or_else(|_| Value::from(payload));
+            let event: Value = match serde_json::from_str(payload) {
+                Ok(event) => event,
+                Err(error) if matches!(stream, Stream::Speech) && named != "error" => {
+                    return Err(Failed::answer(&format!(
+                        "Invalid speech event: {error}. Check before repeating a paid request."
+                    )));
+                }
+                // Other streams and named errors can carry plain text.
+                Err(_) => Value::from(payload),
+            };
             let kind = event["type"].as_str().unwrap_or(&named);
             if let Output::Json { first } = output {
                 if !*first {
@@ -160,9 +168,19 @@ fn read_events(
             if named == "error" {
                 return Err(fail::event_error(&event, writes));
             }
-            if !matches!(stream, Stream::Chat) && kind == stream.marker() {
-                complete = true;
+            if matches!(stream, Stream::Responses) && kind == INCOMPLETE {
+                let response = &event["response"];
+                if !response["error"].is_null() {
+                    return Err(fail::event_error(&response["error"], writes));
+                }
+                let reason = response["incomplete_details"]["reason"]
+                    .as_str()
+                    .unwrap_or("no reason given");
+                crate::tell(&format!(
+                    "OpenRouter stopped generation early ({reason}). The answer is partial."
+                ));
             }
+            complete |= !matches!(stream, Stream::Chat) && stream.markers().contains(&kind);
             if let Output::Speech { audio, timings } = output {
                 match kind {
                     "speech.audio.delta" if !complete => {
@@ -193,7 +211,7 @@ fn read_events(
     if !complete {
         return Err(Failed::answer(&format!(
             "Missing completion marker {}. The stream is incomplete. Check before repeating a paid request.",
-            stream.marker()
+            stream.markers().join(" or ")
         )));
     }
     Ok(())
