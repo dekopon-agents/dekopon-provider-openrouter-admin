@@ -244,7 +244,7 @@ fn arg(argument: &'static Argument) -> Arg {
         .long(argument.flag.as_str())
         .value_name(value)
         .help(help.join(" "))
-        .allow_hyphen_values(argument.kind != Kind::Boolean);
+        .allow_negative_numbers(argument.kind != Kind::Boolean);
     match argument.kind {
         Kind::Strings => arg.action(ArgAction::Append),
         Kind::Boolean => arg.num_args(0..=1).default_missing_value("true"),
@@ -380,6 +380,7 @@ Money is in US dollars. Model prices are per token. Days are UTC.
 Many lists cover one workspace and one page. Read what's printed after them.
 Pipe OpenRouter's full JSON to jq. --json puts any answer on one line.
 Flags are OpenRouter's own names, with - for _. A list is a,b or [\"a\",\"b\"].
+For text starting with a dash, use = as in --name=--help.
 Exit 2 means invalid input. Nothing was sent. Exit 1 means refusal. For 75, wait.
 On exit 5 the request may have taken effect. Check before sending it again.
 ";

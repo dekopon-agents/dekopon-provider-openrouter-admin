@@ -351,6 +351,48 @@ fn api_and_param_pass_the_same_checks_as_flags() {
 }
 
 #[test]
+fn standalone_options_never_become_flag_values() {
+    for line in [
+        "keys update abc --name --help",
+        "responses create --model demo --input --help",
+        "files create --file -h",
+        "guardrails update abc --allowed-models --help",
+        "keys update abc --tags --help",
+        "keys update abc --limit --help",
+        "keys list --offset --help",
+        "keys update abc --name --disabled",
+        "keys list --workspace-id --all",
+    ] {
+        let words: Vec<_> = line.split_whitespace().collect();
+        let flag = words[words.len() - 2];
+        let error = wrong(&words);
+        assert!(
+            error.contains(&format!("a value is required for '{flag} ")),
+            "{line}: {error}"
+        );
+    }
+    let typo = wrong(&["keys", "update", "abc", "--name", "--typo"]);
+    assert!(typo.contains("unexpected argument '--typo'"), "{typo}");
+    let (_, input) = proposed(&["keys", "update", "abc", "--name=--help"]);
+    assert_eq!(input["args"], json!(["hash=abc", "name=--help"]));
+    let (_, input) = proposed(&[
+        "responses",
+        "create",
+        "--model",
+        "demo",
+        "--input",
+        "hi",
+        "--frequency-penalty",
+        "-0.5",
+        "--top-k",
+        "-1",
+    ]);
+    for value in ["frequency_penalty=-0.5", "top_k=-1"] {
+        assert!(input["args"].as_array().unwrap().contains(&json!(value)));
+    }
+}
+
+#[test]
 fn a_value_is_never_turned_into_another() {
     assert!(wrong(&["keys", "update", "abc", "--disabled", "null"]).contains("true or false"));
     assert!(wrong(&["keys", "update", "abc", "--limit-reset", "hourly"]).contains("one of daily"));
