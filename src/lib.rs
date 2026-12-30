@@ -259,7 +259,6 @@ impl Rows for Operations {
         let turns = operation
             .and_then(|operation| operation.turns)
             .filter(|_| call.all);
-        let asked = sending.query.clone();
         let mut before: Vec<Value> = Vec::new();
         for page in 1.. {
             let request = sending.request()?;
@@ -282,6 +281,18 @@ impl Rows for Operations {
                 &answer,
                 clock.now_unix_millis(),
             );
+            if let (Some(operation), Answer::Json(value)) = (operation, &answer)
+                && (turns.is_some() || failed.as_ref().is_none_or(Failed::has_an_answer))
+            {
+                if page == 1 {
+                    for note in show::notes(operation, value, &sending.query, turns.is_none()) {
+                        tell(&note);
+                    }
+                }
+                for warning in show::warnings(value) {
+                    tell(&warning);
+                }
+            }
             if let (None, Some(turns), Answer::Json(value)) = (&failed, turns, &mut answer)
                 && let Some(all) = value.get_mut("data").and_then(Value::as_array_mut)
             {
@@ -311,11 +322,6 @@ impl Rows for Operations {
             }
             // A failure prints what came with it: part of an answer, or a price.
             if failed.as_ref().is_none_or(Failed::has_an_answer) {
-                if let Answer::Json(value) = &answer {
-                    for note in show::notes(operation, value, &asked, turns.is_none()) {
-                        tell(&note);
-                    }
-                }
                 if matches!(answer, Answer::Json(Value::Null)) {
                     tell(&format!(
                         "OpenRouter answered {}, with nothing in it.",

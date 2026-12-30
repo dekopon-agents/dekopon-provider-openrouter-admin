@@ -1112,9 +1112,11 @@ fn a_list_says_what_it_leaves_out_and_all_gets_every_page() {
         } else {
             format!("/api/v1/keys?offset={offset}")
         };
+        let mut answer = page(offset, count);
+        answer["meta"] = json!({"warnings": [format!("offset {offset}")]});
         (
             request("GET", &uri, &[], ""),
-            reply(200, &[JSON], page(offset, count).to_string()),
+            reply(200, &[JSON], answer.to_string()),
         )
     };
     let done = exchange(
@@ -1138,6 +1140,11 @@ fn a_list_says_what_it_leaves_out_and_all_gets_every_page() {
         "{}",
         done.err
     );
+    assert_eq!(done.err.matches("default workspace only").count(), 1);
+    for offset in [0, 100, 200] {
+        let warning = format!("OpenRouter warns: offset {offset}");
+        assert_eq!(done.err.matches(&warning).count(), 1, "{}", done.err);
+    }
     let done = get(
         &["containers", "files", "list", "c"],
         "/api/v1/containers/c/files",
@@ -1150,6 +1157,112 @@ fn a_list_says_what_it_leaves_out_and_all_gets_every_page() {
         json!({"data": [{"id": "a"}], "total_count": 3}),
     );
     assert!(done.err.contains("1 of 3 here"), "{}", done.err);
+}
+
+#[test]
+fn an_empty_batch_page_keeps_its_warnings_even_if_the_next_request_fails() {
+    let uri = "/api/v1/batches/b1/results";
+    let results = |second: Response| {
+        let first = json!({
+            "data": [], "next_cursor": "page2", "warnings": ["missing results"], "truncated": true
+        });
+        let done = exchange(
+            &["batches", "results", "b1", "--all", "--json"],
+            None,
+            vec![
+                (
+                    request("GET", uri, &[], ""),
+                    reply(200, &[JSON], first.to_string()),
+                ),
+                (
+                    request("GET", &format!("{uri}?cursor=page2"), &[], ""),
+                    second,
+                ),
+            ],
+        );
+        assert!(
+            done.err.contains("OpenRouter warns: missing results"),
+            "{}",
+            done.err
+        );
+        assert!(
+            done.err.contains("OpenRouter cut this short"),
+            "{}",
+            done.err
+        );
+        done
+    };
+    let last = json!({"data": [{"custom_id": "result2"}]});
+    let done = results(reply(200, &[JSON], last.to_string()));
+    assert_eq!(done.status, 0, "{}", done.err);
+    assert_eq!(serde_json::from_str::<Value>(&done.out).unwrap(), last);
+
+    let done = results(reply(
+        503,
+        &[JSON],
+        r#"{"error":{"message":"Results unavailable"},"warnings":"incomplete batch"}"#,
+    ));
+    assert_eq!(done.status, 75, "{}", done.err);
+    assert!(done.err.contains("OpenRouter warns: incomplete batch"));
+    assert!(
+        done.err.contains("503: Results unavailable"),
+        "{}",
+        done.err
+    );
+    assert!(done.out.is_empty());
+}
+
+#[test]
+fn empty_pages_count_toward_the_page_limit() {
+    let uri = "/api/v1/batches/b1/results?limit=1";
+    let pages = (1..=20)
+        .map(|page| {
+            let request = request("GET", &format!("{uri}&cursor=c{page}"), &[], "");
+            let answer = json!({"data": [], "next_cursor": format!("c{}", page + 1)});
+            (request, reply(200, &[JSON], answer.to_string()))
+        })
+        .collect();
+    let done = exchange(
+        &["api", "GET", &format!("{uri}&cursor=c1"), "--all"],
+        None,
+        pages,
+    );
+    assert_eq!(done.status, 0, "{}", done.err);
+    assert!(
+        done.err
+            .contains("Stopped after 20 pages. Go on with --cursor c21 --all."),
+        "{}",
+        done.err
+    );
+}
+
+#[test]
+fn an_empty_page_needs_a_next_cursor_and_respects_has_more_false() {
+    let uri = "/api/v1/batches/b1/results";
+    let hint = get(
+        &["api", "GET", uri],
+        uri,
+        json!({"data": [], "next_cursor": "page2"}),
+    );
+    assert!(
+        hint.err.contains("add --cursor page2, or --all"),
+        "{}",
+        hint.err
+    );
+    for last in [
+        json!({"data": []}),
+        json!({"data": [], "next_cursor": ""}),
+        json!({"data": [], "next_cursor": "page2", "has_more": false}),
+    ] {
+        let done = get(
+            &["batches", "results", "b1", "--all", "--json"],
+            uri,
+            last.clone(),
+        );
+        assert_eq!(done.status, 0, "{}", done.err);
+        assert_eq!(serde_json::from_str::<Value>(&done.out).unwrap(), last);
+        assert!(done.err.is_empty(), "{}", done.err);
+    }
 }
 
 #[test]

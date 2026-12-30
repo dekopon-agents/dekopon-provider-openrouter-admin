@@ -69,15 +69,12 @@ impl Answer {
 }
 
 pub fn notes(
-    operation: Option<&Operation>,
+    operation: &Operation,
     value: &Value,
     asked: &[(String, String)],
     one_page: bool,
 ) -> Vec<String> {
     let mut notes = Vec::new();
-    let Some(operation) = operation else {
-        return notes;
-    };
     let gave = |name: &str| {
         asked
             .iter()
@@ -112,6 +109,11 @@ pub fn notes(
         notes
             .push("This is the default workspace only: --workspace-id ID asks for another.".into());
     }
+    notes
+}
+
+pub fn warnings(value: &Value) -> Vec<String> {
+    let mut notes = Vec::new();
     for holder in [
         value,
         &value["data"],
@@ -146,7 +148,10 @@ pub fn next(
         let (_, text) = asked.iter().find(|(known, _)| known == name)?;
         text.parse::<u64>().ok()
     };
-    if value["has_more"] == false || here == 0 && value["has_more"] != true {
+    if value["has_more"] == false {
+        return None;
+    }
+    if turns != Turn::Cursor && here == 0 && value["has_more"] != true {
         return None;
     }
     if turns == Turn::Offset {
@@ -161,7 +166,7 @@ pub fn next(
     }
     if let Some(cursor) = ["next_cursor", "cursor"]
         .iter()
-        .find_map(|from| value[*from].as_str())
+        .find_map(|from| value[*from].as_str().filter(|cursor| !cursor.is_empty()))
     {
         return Some(("cursor", cursor.to_owned()));
     }
