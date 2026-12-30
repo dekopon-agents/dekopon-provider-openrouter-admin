@@ -4,10 +4,11 @@ use dekopon_openrouter_admin_provider::{
 };
 use dekopon_provider_sdk::CommandRunOutcome;
 use dekopon_provider_sdk::provider::{self, Header, Request, Response};
-use dekopon_provider_sdk_testkit::{AssetConstraints, Harness, conformance};
+use dekopon_provider_sdk_testkit::conformance;
+mod https;
+use https::{Done, Fixture};
 use serde_json::{Map, Value, json};
 use std::path::PathBuf;
-use std::time::{Duration, SystemTime};
 
 fn component() -> PathBuf {
     std::env::var_os("DEKOPON_PROVIDER_COMPONENT")
@@ -71,33 +72,12 @@ fn reply(status: u16, headers: &[(&str, &str)], body: impl Into<Vec<u8>>) -> Res
 const NOW: u64 = 1_800_000_000;
 const JSON: (&str, &str) = ("content-type", "application/json");
 
-struct Done {
-    status: u8,
-    out: String,
-    err: String,
-}
-
 fn exchange(line: &[&str], piped: Option<&[u8]>, all: Vec<(Request, Response)>) -> Done {
-    let (capability, input) = proposed(line);
-    let mut harness = Harness::<OpenRouter>::get(component())
-        .clock(SystemTime::UNIX_EPOCH + Duration::from_secs(NOW))
-        .assets(AssetConstraints {
-            attach: true,
-            ..Default::default()
-        })
-        .http_sequence("openrouter.ai", all);
-    if let Some(bytes) = piped {
-        harness = harness.stdin(bytes);
+    Fixture {
+        piped,
+        ..Fixture::default()
     }
-    let requests = harness.requests();
-    let output = harness
-        .call(&capability, input)
-        .unwrap_or_else(|error| panic!("{error:?}\nsent {:?}", requests()));
-    Done {
-        status: output.status,
-        out: String::from_utf8_lossy(&output.stdout).into_owned(),
-        err: output.stderr.to_string(),
-    }
+    .run(line, all)
 }
 
 fn get(line: &[&str], uri: &str, body: Value) -> Done {
@@ -157,6 +137,14 @@ fn sizes() {
         line.push("--help");
         let help = page(&line);
         assert_eq!(help.starts_with("[write]"), operation.writes(), "{line:?}");
+        assert!(help.contains("--save"), "{line:?}");
+        if operation.args.iter().any(|arg| arg.kind == Kind::File) {
+            assert!(
+                help.contains("chat-asset:3")
+                    && help.contains("--file-name")
+                    && help.contains("pipe the bytes")
+            );
+        }
         for field in operation.takes_secrets() {
             assert!(
                 help.contains("Takes a secret in") && help.contains(field),
@@ -178,6 +166,7 @@ fn sizes() {
     let top = page(&["--help"]);
     println!("top {}\n{top}", top.len());
     assert!(top.len() < 2048, "the broker cuts it there");
+    assert!(top.contains("endpoints zdr --save") && top.contains("--file chat-asset:3"));
     for operation in OPERATIONS.iter() {
         let group = operation.command.split(' ').next().unwrap();
         assert!(top.split_whitespace().any(|word| word == group), "{group}");
@@ -287,6 +276,11 @@ fn every_operation_is_reachable_by_its_own_action_and_only_that() {
         for words in named.chain([api]) {
             let mut line: Vec<&str> = words.iter().map(String::as_str).collect();
             assert_eq!(proposed(&line).0, action, "{line:?}");
+            line.push("--save");
+            let (saving, call) = proposed(&line);
+            assert_eq!(saving, action);
+            assert_eq!(call["save"], true);
+            line.pop();
             let answer =
                 json!({"data":[{"url":"https://files.example.invalid/out?signature=made-up"}]});
             for compact in [false, true] {
@@ -1719,26 +1713,469 @@ fn piped_json_keeps_utf8_and_fails_before_sending_invalid_input() {
 #[test]
 fn the_host_refuses_a_response_over_the_grant_limit() {
     use dekopon_broker_host::{BrokerHostError, HostCallRejection, PolicyViolation};
-    let (capability, input) = proposed(&["credits"]);
-    let result = Harness::<OpenRouter>::get(component())
-        .http_sequence(
-            "openrouter.ai",
-            [(
-                request("GET", "/api/v1/credits", &[], ""),
-                reply(200, &[JSON], vec![b' '; 65537]),
-            )],
-        )
-        .call(&capability, input);
-    let Err(dekopon_provider_sdk_testkit::HarnessError::Invocation(failure)) = result else {
-        panic!("host did not reject the response: {result:?}")
-    };
+    let done = exchange(
+        &["credits"],
+        None,
+        vec![(
+            request("GET", "/api/v1/credits", &[], ""),
+            reply(200, &[JSON], vec![b' '; 65537]),
+        )],
+    );
+    done.unsaved();
+    let failure = done.refusal.expect("host did not reject the response");
     let BrokerHostError::HostCallRejected {
         reason: HostCallRejection::Http(PolicyViolation::ByteLimit(Some(limit))),
         ..
-    } = failure.error.as_ref()
+    } = failure.as_ref()
     else {
         panic!("{failure:?}")
     };
     assert_eq!(limit.limit, 65536);
     assert_eq!(limit.key.as_str(), "maxResponseBytes");
+}
+
+impl Done {
+    fn saved(&self, media: &str, body: &[u8]) -> Value {
+        use std::os::unix::fs::FileExt;
+        assert_eq!(self.status, 0, "{} {:?}", self.err, self.refusal);
+        assert_eq!(self.assets.attached.len(), 1);
+        assert_eq!(self.assets.files.len(), 1);
+        let file = &self.assets.attached[0];
+        assert_eq!(file.content_type, media);
+        assert_eq!(file.bytes, body.len() as u64);
+        assert_eq!(
+            file.encoding,
+            dekopon_broker_protocol::AssetEncoding::Identity
+        );
+        let mut bytes = vec![0; body.len()];
+        self.assets.files[0]
+            .file()
+            .read_exact_at(&mut bytes, 0)
+            .unwrap();
+        assert_eq!(bytes, body);
+        let receipt: Value = serde_json::from_str(&self.out).unwrap();
+        assert_eq!(self.out, format!("{receipt}\n"));
+        assert_eq!(receipt["bytes"], body.len());
+        assert_eq!(receipt["content_type"], media);
+        assert_eq!(receipt["saved"], true);
+        receipt
+    }
+
+    fn unsaved(&self) {
+        assert!(self.assets.attached.is_empty() && self.assets.files.is_empty());
+        assert!(!self.out.contains("\"saved\":true"));
+    }
+
+    fn asset_refusal(&self) -> &dekopon_provider_sdk::asset::AssetError {
+        use dekopon_broker_host::{BrokerHostError, HostCallRejection};
+        self.unsaved();
+        assert!(self.stdout.is_empty());
+        let Some(BrokerHostError::HostCallRejected {
+            reason: HostCallRejection::AssetCallRejected(error),
+            ..
+        }) = self.refusal.as_deref()
+        else {
+            panic!("{} {:?} {}", self.status, self.refusal, self.err)
+        };
+        error
+    }
+}
+
+#[test]
+fn chat_and_piped_uploads_share_the_multipart_form() {
+    let audio = "audio transcriptions create --model m --keyterms one,two";
+    let fields = [("keyterms[]","one"),("keyterms[]","two"),("model","m")]
+        .map(|(name,text)| format!("--openrouter-part-0\r\ncontent-disposition: form-data; name=\"{name}\"\r\n\r\n{text}\r\n"))
+        .concat();
+    for (command, path, prefix) in [
+        (
+            "files create --workspace-id ws",
+            "/api/v1/files?workspace_id=ws",
+            "",
+        ),
+        (audio, "/api/v1/audio/transcriptions", fields.as_str()),
+        (
+            "api POST /api/v1/audio/transcriptions --body {\"keyterms\":[\"one\",\"two\"],\"model\":\"m\"}",
+            "/api/v1/audio/transcriptions",
+            fields.as_str(),
+        ),
+    ] {
+        let bytes = b"\0\xffabc";
+        for (flags, media, name) in [
+            ("clip.wav", "application/octet-stream", "clip.wav"),
+            ("chat-asset:3", "audio/wav", "chat-asset-3.wav"),
+            ("chat-asset:3", "audio/mpeg", "chat-asset-3.mp3"),
+            (
+                "chat-asset:3 --file-name other.wav",
+                "audio/wav",
+                "other.wav",
+            ),
+        ] {
+            let line = format!("{command} --file {flags}");
+            let mut expected = request(
+                "POST",
+                path,
+                &[(
+                    "content-type",
+                    "multipart/form-data; boundary=openrouter-part-0",
+                )],
+                "",
+            );
+            expected.body = format!("{prefix}--openrouter-part-0\r\ncontent-disposition: form-data; name=\"file\"; filename=\"{name}\"\r\ncontent-type: {media}\r\n\r\n").into_bytes();
+            expected.body.extend(bytes);
+            expected.body.extend(b"\r\n--openrouter-part-0--\r\n");
+            let done = Fixture {
+                piped: (flags == "clip.wav").then_some(bytes),
+                chat: (flags != "clip.wav").then_some((media, bytes)),
+                ..Default::default()
+            }
+            .run(
+                &line.split_whitespace().collect::<Vec<_>>(),
+                vec![(expected, reply(200, &[JSON], "{}"))],
+            );
+            assert_eq!(done.status, 0, "{} {:?}", done.err, done.refusal);
+        }
+        let line = format!("{command} --file chat-asset:3");
+        let done = exchange(&line.split_whitespace().collect::<Vec<_>>(), None, vec![]);
+        assert_eq!(
+            done.asset_refusal().code,
+            dekopon_provider_sdk::asset::AssetErrorCode::UnknownReference
+        );
+    }
+    assert!(wrong(&["files", "create", "--file-name", "x"]).contains("needs --file"));
+}
+
+#[test]
+fn saves_are_verbatim_and_pipes_keep_their_format() {
+    let sample = b"{\"data\":[1]}";
+    for (media, body, printed) in [
+        (
+            "application/json",
+            sample.as_slice(),
+            b"{\n  \"data\": [\n    1\n  ]\n}\n".as_slice(),
+        ),
+        ("text/plain", b"line\r\nlast", b"line\r\nlast"),
+        ("text/plain; charset=utf-8", b"line", b"line"),
+        ("audio/mpeg", b"\0\xffabc", b"\0\xffabc"),
+    ] {
+        let fetch = |flag: &[&str]| {
+            exchange(
+                &[&["files", "content", "f"][..], flag].concat(),
+                None,
+                vec![(
+                    request("GET", "/api/v1/files/f/content", &[], ""),
+                    reply(200, &[("content-type", media)], body),
+                )],
+            )
+        };
+        fetch(&["--save"]).saved(media, body);
+        let pipe = fetch(&[]);
+        assert_eq!(pipe.status, 0);
+        pipe.unsaved();
+        assert_eq!(pipe.stdout, printed);
+        if media == "audio/mpeg" {
+            fetch(&["--json"]).saved(media, body);
+        }
+    }
+    for line in [
+        "keys list --save --all",
+        "api GET /api/v1/keys --all --save",
+    ] {
+        assert!(
+            wrong(&line.split_whitespace().collect::<Vec<_>>()).contains("--save takes one reply")
+        );
+    }
+    let body =
+        json!({"data":[1],"total_count":2,"meta":{"warnings":["try again"],"truncated":true}});
+    let done = get(&["keys", "list", "--save"], "/api/v1/keys", body.clone());
+    done.saved(JSON.1, body.to_string().as_bytes());
+    for note in ["1 of 2", "--offset 1", "try again", "cut this short"] {
+        assert!(done.err.contains(note), "{}", done.err);
+    }
+    for error in [
+        json!({"error":{"message":"unavailable"}}),
+        json!({"type":"error","message":"unavailable"}),
+        json!({"choices":[{"message":{"content":"partial"},"error":{"message":"unavailable"}}]}),
+    ] {
+        let done = get(&["credits", "--save"], "/api/v1/credits", error);
+        assert_eq!(done.status, 1);
+        assert!(done.err.contains("unavailable"), "{}", done.err);
+        done.unsaved();
+    }
+}
+
+#[test]
+fn file_limit_applies_across_pieces_below_the_http_limit() {
+    const LIMIT: usize = 20000;
+    let bytes = vec![0xfb; LIMIT + 1];
+    for flag in ["--save", "--json"] {
+        let fetch = |body: &[u8]| {
+            Fixture {
+                limit: Some(LIMIT as u64),
+                ..Default::default()
+            }
+            .run(
+                &["api", "GET", "/api/v1/files/f/content", flag],
+                vec![(
+                    request("GET", "/api/v1/files/f/content", &[], ""),
+                    reply(200, &[("content-type", "audio/mpeg")], body),
+                )],
+            )
+        };
+        fetch(&bytes[..LIMIT]).saved("audio/mpeg", &bytes[..LIMIT]);
+        let over = fetch(&bytes);
+        let error = over.asset_refusal();
+        assert_eq!(
+            error.code,
+            dekopon_provider_sdk::asset::AssetErrorCode::TooLarge
+        );
+        assert!(
+            error
+                .message
+                .contains("20001 bytes, over the 20000 byte limit"),
+            "{error}"
+        );
+    }
+}
+
+const SSE: (&str, &str) = ("content-type", "text/event-stream");
+const CHAT: &[&str] = &[
+    "chat",
+    "completions",
+    "create",
+    "--model",
+    "m",
+    "--messages",
+    "[]",
+    "--stream",
+    "true",
+];
+fn chat() -> Request {
+    request(
+        "POST",
+        "/api/v1/chat/completions",
+        &[JSON],
+        r#"{"messages":[],"model":"m","stream":true}"#,
+    )
+}
+
+#[test]
+fn chat_events_need_done_and_save_the_exact_wire_body() {
+    // Split the first data field across two reads of the response handle.
+    let partial = format!(
+        ": {}\r\n\r\ndata: {{\"choices\":[{{\"delta\":{{\"content\":\"partial\"}}}}]}}\r\n\r\n",
+        "x".repeat(16360)
+    );
+    for (ending, why) in [
+        ("data: [DONE]\n\n", ""),
+        (
+            "data: {\"error\":{\"message\":\"stream broke\"}}\n\n",
+            "stream broke",
+        ),
+        ("", "Missing completion marker [DONE]"),
+    ] {
+        let body = format!("{partial}{ending}");
+        for flags in [&[][..], &["--save"][..], &["--json"][..]] {
+            let done = exchange(
+                &[CHAT, flags].concat(),
+                None,
+                vec![(chat(), reply(200, &[SSE], body.as_bytes()))],
+            );
+            if flags.is_empty() {
+                assert_eq!(done.out, body);
+            } else if flags == ["--json"] {
+                assert_eq!(done.out.lines().count(), 1);
+                let result: Value = serde_json::from_str(&done.out).unwrap();
+                assert_eq!(
+                    result["events"][0]["choices"][0]["delta"]["content"],
+                    "partial"
+                );
+            }
+            if why.is_empty() {
+                assert_eq!(done.status, 0, "{}", done.err);
+                if flags == ["--save"] {
+                    done.saved(SSE.1, body.as_bytes());
+                }
+            } else {
+                assert_eq!(done.status, 1, "{}", done.err);
+                assert!(done.err.contains(why), "{}", done.err);
+                assert_eq!(done.err.contains("Missing completion"), ending.is_empty());
+                done.unsaved();
+            }
+        }
+    }
+}
+
+#[test]
+fn speech_joins_independently_padded_deltas_only_on_done() {
+    let line = &[
+        "audio",
+        "speech",
+        "create",
+        "--input",
+        "hi",
+        "--model",
+        "m",
+        "--stream-format",
+        "sse",
+        "--timestamp-granularities",
+        "word",
+    ];
+    let timing =
+        json!({"type":"speech.timestamps.delta","words":[{"text":"hi","start":0,"end":1}]});
+    let partial = format!(
+        ": {}\n\ndata: {{\"type\":\"speech.audio.delta\",\"audio\":\"YQ==\"}}\n\ndata: {timing}\n\ndata: {{\"type\":\"speech.audio.delta\",\"audio\":\"YmM=\"}}\n\n",
+        "a".repeat(16360)
+    );
+    let fetch = |flags: &[&str], body: &str| {
+        exchange(
+            &[&line[..], flags].concat(),
+            None,
+            vec![(
+                request(
+                    "POST",
+                    "/api/v1/audio/speech",
+                    &[JSON],
+                    r#"{"input":"hi","model":"m","stream_format":"sse","timestamp_granularities":["word"]}"#,
+                ),
+                reply(
+                    200,
+                    &[SSE, ("X-Audio-Media-Type", "audio/wav")],
+                    body.as_bytes(),
+                ),
+            )],
+        )
+    };
+    for (ending, why) in [
+        ("data: {\"type\":\"speech.audio.done\"}\n\n", ""),
+        (
+            "event: error\ndata: {\"message\":\"no more speech\"}\n\n",
+            "no more speech",
+        ),
+        (
+            "data: [DONE]\n\n",
+            "Missing completion marker speech.audio.done",
+        ),
+        (
+            "data: {\"type\":\"speech.audio.delta\",\"audio\":\"!\"}\n\n",
+            "Invalid speech.audio.delta",
+        ),
+    ] {
+        let body = format!("{partial}{ending}");
+        for flags in [&[][..], &["--save"][..], &["--json"][..]] {
+            let done = fetch(flags, &body);
+            if flags.is_empty() {
+                assert!(done.out.contains(&timing.to_string()), "{}", done.err);
+            }
+            if why.is_empty() {
+                if flags.is_empty() {
+                    assert_eq!(done.status, 0);
+                    assert_eq!(done.assets.attached.len(), 1);
+                } else {
+                    let result = done.saved("audio/wav", b"abc");
+                    assert_eq!(result["timings"], json!([timing]));
+                }
+            } else {
+                assert_eq!(done.status, 1);
+                assert!(done.err.contains(why), "{}", done.err);
+                assert_eq!(
+                    done.err.contains("Missing completion"),
+                    ending.contains("[DONE]")
+                );
+                done.unsaved();
+            }
+        }
+    }
+}
+
+#[test]
+fn lost_transport_keeps_a_write_uncertain() {
+    let done = exchange(
+        CHAT,
+        None,
+        vec![(
+            chat(),
+            reply(200, &[SSE, ("content-length", "500")], "data: partial\n\n"),
+        )],
+    );
+    assert_eq!(done.status, 5, "{} {:?}", done.err, done.refusal);
+    assert!(done.err.contains("may have taken effect"));
+    done.unsaved();
+}
+
+#[test]
+fn each_stream_needs_its_own_marker() {
+    for (path, body, marker) in [
+        ("messages", r#"{"messages":[],"model":"m"}"#, "message_stop"),
+        ("images", r#"{"model":"m"}"#, "image_generation.completed"),
+        ("responses", r#"{"model":"m"}"#, "response.completed"),
+    ] {
+        let path = format!("/api/v1/{path}");
+        let fetch = |data: &str| {
+            exchange(
+                &["api", "POST", &path, "--body", body, "--save"],
+                None,
+                vec![(
+                    request("POST", &path, &[JSON], body),
+                    reply(200, &[SSE], data.as_bytes()),
+                )],
+            )
+        };
+        let good = format!("event: {marker}\ndata: {{\"type\":\"{marker}\"}}\n\n");
+        fetch(&good).saved(SSE.1, good.as_bytes());
+        let bad = fetch("data: [DONE]\n\n");
+        assert_eq!(bad.status, 1);
+        assert!(bad.err.contains(marker));
+        bad.unsaved();
+    }
+}
+
+#[test]
+fn speech_errors_survive_a_missing_media_header() {
+    let path = "/api/v1/audio/speech";
+    let body = r#"{"input":"hi","model":"m","stream_format":"sse"}"#;
+    for (event, reason) in [
+        (r#"{"type":"error","message":"no capacity"}"#, "no capacity"),
+        (r#"{"type":"speech.audio.done"}"#, "X-Audio-Media-Type"),
+    ] {
+        let done = exchange(
+            &["api", "POST", path, "--body", body, "--json"],
+            None,
+            vec![(
+                request("POST", path, &[JSON], body),
+                reply(200, &[SSE], format!("data: {event}\n\n")),
+            )],
+        );
+        assert_eq!(done.status, 1);
+        assert!(done.err.contains(reason), "{}", done.err);
+        done.unsaved();
+    }
+}
+
+#[test]
+fn a_multipart_boundary_can_cross_two_chat_reads() {
+    let bytes = format!("{}openrouter-part-0", "x".repeat(16380));
+    let body = format!(
+        "--openrouter-part-1\r\ncontent-disposition: form-data; name=\"file\"; filename=\"chat-asset-3.txt\"\r\ncontent-type: text/plain\r\n\r\n{bytes}\r\n--openrouter-part-1--\r\n"
+    );
+    let done = Fixture {
+        chat: Some(("text/plain", bytes.as_bytes())),
+        ..Default::default()
+    }
+    .run(
+        &["api", "POST", "/api/v1/files", "--file", "chat-asset:3"],
+        vec![(
+            request(
+                "POST",
+                "/api/v1/files",
+                &[(
+                    "content-type",
+                    "multipart/form-data; boundary=openrouter-part-1",
+                )],
+                &body,
+            ),
+            reply(200, &[JSON], "{}"),
+        )],
+    );
+    assert_eq!(done.status, 0, "{}", done.err);
 }

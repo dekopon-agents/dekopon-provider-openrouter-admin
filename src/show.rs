@@ -1,20 +1,16 @@
 use crate::table::{Operation, Turn};
 use serde_json::{Value, json};
+use std::io::{self, Write};
 
 pub enum Answer {
     Json(Value),
     Text { media: String, text: String },
-    Bytes { media: String, bytes: Vec<u8> },
+    Bytes(Vec<u8>),
 }
 
 impl Answer {
     pub fn read(media: &str, bytes: Vec<u8>) -> Self {
-        let media = media
-            .split(';')
-            .next()
-            .unwrap_or_default()
-            .trim()
-            .to_lowercase();
+        let media = crate::files::essence(media);
         let says = |what: &str| media.contains(what);
         if bytes.is_empty() {
             return Self::Json(Value::Null);
@@ -27,44 +23,25 @@ impl Answer {
         if media.is_empty() || says("json") || media.starts_with("text/") {
             return match String::from_utf8(bytes) {
                 Ok(text) => Self::Text { media, text },
-                Err(error) => Self::Bytes {
-                    media,
-                    bytes: error.into_bytes(),
-                },
+                Err(error) => Self::Bytes(error.into_bytes()),
             };
         }
-        Self::Bytes { media, bytes }
+        Self::Bytes(bytes)
     }
 
-    pub fn events(&self) -> Vec<Value> {
+    pub fn print(&self, one_line: bool, out: &mut impl Write) -> io::Result<()> {
+        let mut out = io::BufWriter::with_capacity(crate::files::PIECE, out);
         match self {
-            Self::Text { media, text } if media == "text/event-stream" => text
-                .lines()
-                .filter_map(|line| line.strip_prefix("data:"))
-                .map(str::trim)
-                .filter(|line| *line != "[DONE]")
-                .map(|line| serde_json::from_str(line).unwrap_or_else(|_| Value::from(line)))
-                .collect(),
-            _ => Vec::new(),
-        }
-    }
-
-    pub fn print(&self, one_line: bool) -> Vec<u8> {
-        match self {
-            Self::Json(value) if one_line => format!("{value}\n").into_bytes(),
-            Self::Json(value) => format!("{value:#}\n").into_bytes(),
+            Self::Json(value) if one_line => writeln!(out, "{value}")?,
+            Self::Json(value) => writeln!(out, "{value:#}")?,
             Self::Text { media, text } if one_line => {
-                let events = self.events();
-                let said = if events.is_empty() {
-                    json!({"content_type": media, "text": text})
-                } else {
-                    json!({"content_type": media, "events": events})
-                };
-                format!("{said}\n").into_bytes()
+                let said = json!({"content_type": media, "text": text});
+                writeln!(out, "{said}")?;
             }
-            Self::Text { text, .. } => text.clone().into_bytes(),
-            Self::Bytes { bytes, .. } => bytes.clone(),
+            Self::Text { text, .. } => out.write_all(text.as_bytes())?,
+            Self::Bytes(bytes) => out.write_all(bytes)?,
         }
+        out.flush()
     }
 }
 
@@ -72,7 +49,7 @@ pub fn notes(
     operation: &Operation,
     value: &Value,
     asked: &[(String, String)],
-    one_page: bool,
+    page_size: Option<usize>,
 ) -> Vec<String> {
     let mut notes = Vec::new();
     let gave = |name: &str| {
@@ -81,8 +58,8 @@ pub fn notes(
             .find(|(known, _)| known == name)
             .map(|(_, text)| &**text)
     };
-    if one_page
-        && let (Some(turns), Some(here)) = (operation.turns, value["data"].as_array().map(Vec::len))
+    if let Some(here) = page_size
+        && let Some(turns) = operation.turns
         && let Some((name, next)) = next(turns, value, asked, here)
     {
         let total = value["total_count"].as_u64();
@@ -184,4 +161,127 @@ pub fn plain(value: &Value) -> String {
     value
         .as_str()
         .map_or_else(|| value.to_string(), str::to_owned)
+}
+
+pub fn saved_notes(
+    operation: Option<&Operation>,
+    body: &dekopon_provider_sdk::asset::Handle,
+    query: &[(String, String)],
+) -> Result<(), crate::Failed> {
+    use serde::de::{Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
+    use std::fmt;
+
+    // A saved list needs a count for pagination, but none of its rows for display.
+    struct Summary {
+        fields: Value,
+        count: Option<usize>,
+    }
+
+    // A choice can carry a large generated message even when another choice failed.
+    #[derive(serde::Deserialize)]
+    struct Choice {
+        #[serde(default)]
+        error: Value,
+        #[serde(default)]
+        finish_reason: Value,
+    }
+
+    impl<'de> Visitor<'de> for Summary {
+        type Value = Self;
+
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("an OpenRouter response")
+        }
+
+        fn visit_unit<E>(self) -> Result<Self, E> {
+            Ok(self)
+        }
+        fn visit_str<E>(self, _: &str) -> Result<Self, E> {
+            Ok(self)
+        }
+        fn visit_bool<E>(self, _: bool) -> Result<Self, E> {
+            Ok(self)
+        }
+        fn visit_u64<E>(self, _: u64) -> Result<Self, E> {
+            Ok(self)
+        }
+        fn visit_i64<E>(self, _: i64) -> Result<Self, E> {
+            Ok(self)
+        }
+        fn visit_f64<E>(self, _: f64) -> Result<Self, E> {
+            Ok(self)
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(mut self, mut rows: A) -> Result<Self, A::Error> {
+            let mut count = 0;
+            while rows.next_element::<IgnoredAny>()?.is_some() {
+                count += 1;
+            }
+            self.count = Some(count);
+            Ok(self)
+        }
+
+        fn visit_map<A: MapAccess<'de>>(mut self, mut map: A) -> Result<Self, A::Error> {
+            while let Some(key) = map.next_key::<String>()? {
+                match key.as_str() {
+                    "data" | "metadata" | "meta" | "response" => {
+                        let inner = map.next_value::<Summary>()?;
+                        if key == "data" {
+                            self.count = inner.count;
+                        }
+                        self.fields[key] = inner.fields;
+                    }
+                    "choices" => {
+                        let choices = map.next_value::<Option<Vec<Choice>>>()?;
+                        if let Some(choices) = choices {
+                            self.fields[key] =
+                                Value::Array(choices.into_iter().map(|one| json!({"error":one.error,"finish_reason":one.finish_reason})).collect());
+                        }
+                    }
+                    "error" | "type" | "status" | "message" | "detail" | "title" | "warnings"
+                    | "truncated" | "total_count" | "has_more" | "next_cursor" | "cursor"
+                    | "_shape" | "first_id" | "last_id" => self.fields[key] = map.next_value()?,
+                    _ => {
+                        map.next_value::<IgnoredAny>()?;
+                    }
+                }
+            }
+            Ok(self)
+        }
+    }
+
+    impl<'de> serde::Deserialize<'de> for Summary {
+        fn deserialize<D: Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+            de.deserialize_any(Summary {
+                fields: Value::Null,
+                count: None,
+            })
+        }
+    }
+
+    let input = crate::files::Reader::new(body);
+    let summary = serde_json::from_reader::<_, Summary>(io::BufReader::with_capacity(
+        crate::files::PIECE,
+        input,
+    ));
+    let summary = match summary {
+        Ok(summary) => summary,
+        Err(error) if error.is_io() => return Err(crate::Failed::answer(&error.to_string())),
+        // File contents can be arbitrary bytes even with a JSON media type.
+        Err(_) => return Ok(()),
+    };
+    if let Some(op) = operation {
+        for note in notes(op, &summary.fields, query, summary.count)
+            .into_iter()
+            .chain(warnings(&summary.fields))
+        {
+            crate::tell(&note);
+        }
+    }
+    if let Some(error) =
+        crate::fail::service_error(&summary.fields, operation.is_none_or(Operation::writes))
+    {
+        return Err(error);
+    }
+    Ok(())
 }

@@ -7,34 +7,70 @@ use crate::{
     show::TURNS,
     table::{self, Method},
 };
-use dekopon_provider_sdk::provider::{Header, Request};
+use dekopon_provider_sdk::asset::{Encoding, Handle};
+use dekopon_provider_sdk::provider::{Assets, Header, Part, StreamedRequest};
 use serde_json::{Map, Value};
+
+pub enum Input<'a> {
+    Check,
+    Run {
+        assets: &'a Assets,
+        piped: Option<Vec<u8>>,
+    },
+}
 
 pub struct Sending {
     method: Method,
     path: String,
     pub query: Vec<(String, String)>,
     headers: Vec<(String, String)>,
-    body: Vec<u8>,
+    body: Body,
+}
+
+enum Body {
+    Literal(Vec<u8>),
+    Multipart {
+        parts: Vec<(String, String)>,
+        file: Option<Upload>,
+    },
+}
+
+struct Upload {
+    field: String,
+    name: String,
+    source: Source,
+}
+
+enum Source {
+    Pipe(Vec<u8>),
+    Chat(Handle),
 }
 
 impl Sending {
-    pub fn request(&self) -> Result<Request, Failed> {
+    pub fn request(&self) -> Result<StreamedRequest<'_>, Failed> {
         let mut uri = format!("https://openrouter.ai{}", self.path);
         if !self.query.is_empty() {
             uri += &format!("?{}", encoded(&self.query));
         }
         let mut request =
-            Request::new(self.method.as_str(), uri).map_err(|error| error.to_string())?;
+            StreamedRequest::new(self.method.as_str(), uri).map_err(|error| error.to_string())?;
         for (name, text) in &self.headers {
             request =
                 request.with_header(Header::text(name, text).map_err(|error| error.to_string())?);
         }
-        Ok(if self.body.is_empty() {
-            request
-        } else {
-            request.with_body(self.body.clone())
-        })
+        match &self.body {
+            Body::Literal(bytes) => {
+                if !bytes.is_empty() {
+                    request.body.push(Part::literal(bytes.clone()));
+                }
+            }
+            Body::Multipart { parts, file } => {
+                let (header, body) = multipart(parts, file.as_ref())?;
+                request.headers.push(header);
+                request.body = body;
+            }
+        }
+        Ok(request)
     }
 }
 
@@ -150,23 +186,25 @@ pub fn sort(operation: Option<&Operation>, call: &mut Call) {
 }
 
 pub fn reads_stdin(operation: Option<&Operation>, call: &Call) -> bool {
-    call.body.as_deref() == Some("-") || file(operation, call).is_some()
+    call.body.as_deref() == Some("-")
+        || file(operation, call).is_some_and(|(_, name)| !name.starts_with("chat-asset:"))
 }
 
-fn file<'a>(operation: Option<&'a Operation>, call: &Call) -> Option<&'a Argument> {
-    operation?.args.iter().find(|argument| {
-        argument.kind == Kind::File
-            && call
-                .args
-                .iter()
-                .any(|pair| pair.split('=').next() == Some(&argument.name))
-    })
+fn file<'a>(operation: Option<&'a Operation>, call: &'a Call) -> Option<(&'a str, &'a str)> {
+    let field = operation?
+        .args
+        .iter()
+        .find(|argument| argument.kind == Kind::File)?;
+    call.args
+        .iter()
+        .filter_map(|pair| pair.split_once('='))
+        .find(|(name, _)| *name == field.name)
 }
 
 pub fn build(
     operation: Option<&'static Operation>,
     call: &Call,
-    piped: Option<Vec<u8>>,
+    input: Input<'_>,
 ) -> Result<Sending, Failed> {
     let (method, mut path) = match (operation, &call.unlisted) {
         (Some(operation), None) => (operation.method, operation.path.clone()),
@@ -185,6 +223,15 @@ pub fn build(
         }
         _ => return Err("only an unlisted call takes a path".into()),
     };
+    if call.all && call.save {
+        return Err("--save takes one reply. Omit --all or save each page separately.".into());
+    }
+    let file = file(operation, call);
+    if call.file_name.is_some() && file.is_none() {
+        return Err(
+            "--file-name needs --file. Give a name for piped bytes or chat-asset:3.".into(),
+        );
+    }
     if call.all && operation.is_none_or(|op| op.turns.is_none()) {
         return Err("unknown flag --all for this operation. Omit --all.".into());
     }
@@ -219,14 +266,16 @@ pub fn build(
     }
 
     let mut body = match call.body.as_deref() {
-        Some("-") if file(operation, call).is_some() => {
+        Some("-") if file.is_some_and(|(_, name)| !name.starts_with("chat-asset:")) => {
             return Err("only one thing can be piped in: the file or the body".into());
         }
         Some(text) => {
-            let text = match &piped {
-                Some(bytes) if text == "-" => std::str::from_utf8(bytes)
+            let text = match &input {
+                Input::Run {
+                    piped: Some(bytes), ..
+                } if text == "-" => std::str::from_utf8(bytes)
                     .map_err(|error| format!("--body is not UTF-8: {error}"))?,
-                None if text == "-" => return Err("--body - needs something piped in".into()),
+                _ if text == "-" => return Err("--body - needs something piped in".into()),
                 _ => text,
             };
             serde_json::from_str(text).map_err(|error| format!("--body isn't JSON: {error}"))?
@@ -272,7 +321,7 @@ pub fn build(
         let Some(argument) = known else { continue };
         if argument.kind == Kind::File {
             return Err(Failed::words(format!(
-                "a file goes in by --{} NAME, with its bytes piped in, not in --body",
+                "a file goes in by --{} NAME, with its bytes piped in, or --file chat-asset:3",
                 argument.flag
             )));
         }
@@ -379,34 +428,60 @@ pub fn build(
         }
     }
 
-    let mut bytes = Vec::new();
+    let mut payload = Body::Literal(Vec::new());
     if call.body.is_some() || body.as_object().is_none_or(|body| !body.is_empty()) {
         if method == Method::Get {
             return Err("a GET takes no body".into());
         }
-        let media;
-        (media, bytes) = match kind.map_or(Sent::Json, |kind| kind.kind) {
-            Sent::Json => ("application/json".to_owned(), body.to_string().into_bytes()),
-            Sent::Form => (
-                "application/x-www-form-urlencoded".to_owned(),
+        let mut literal = |media: &str, bytes: Vec<u8>| {
+            headers.push(("content-type".to_owned(), media.to_owned()));
+            Body::Literal(bytes)
+        };
+        payload = match kind.map_or(Sent::Json, |kind| kind.kind) {
+            Sent::Json => literal("application/json", body.to_string().into_bytes()),
+            Sent::Form => literal(
+                "application/x-www-form-urlencoded",
                 encoded(&parts(&body)?).into_bytes(),
             ),
             Sent::Multipart => {
-                let name = file(operation, call).map(|argument| argument.name.as_str());
-                if name.is_some() && piped.is_none() {
-                    return Err("the file's bytes must be piped in".into());
+                let file = match (input, file) {
+                    (Input::Check, _) | (_, None) => None,
+                    (Input::Run { assets, piped }, Some((field, text))) => {
+                        let (name, source) = if text.starts_with("chat-asset:") {
+                            let handle = assets
+                                .open(text)
+                                .map_err(|error| Failed::words(error.to_string()))?;
+                            let name = call.file_name.clone().unwrap_or_else(|| {
+                                crate::files::name(text, &handle.info().content_type)
+                            });
+                            (name, Source::Chat(handle))
+                        } else {
+                            let bytes = piped.ok_or("the file's bytes must be piped in")?;
+                            (
+                                call.file_name.as_deref().unwrap_or(text).to_owned(),
+                                Source::Pipe(bytes),
+                            )
+                        };
+                        Some(Upload {
+                            field: field.to_owned(),
+                            name,
+                            source,
+                        })
+                    }
+                };
+                Body::Multipart {
+                    parts: parts(&body)?,
+                    file,
                 }
-                multipart(&parts(&body)?, name, &piped.unwrap_or_default())
             }
         };
-        headers.push(("content-type".to_owned(), media));
     }
     Ok(Sending {
         method,
         path,
         query,
         headers,
-        body: bytes,
+        body: payload,
     })
 }
 
@@ -429,37 +504,73 @@ fn parts(body: &Value) -> Result<Vec<(String, String)>, Failed> {
     Ok(parts)
 }
 
-fn multipart(parts: &[(String, String)], file: Option<&str>, bytes: &[u8]) -> (String, Vec<u8>) {
-    let taken = |edge: &str| {
-        bytes
-            .windows(edge.len())
-            .any(|part| part == edge.as_bytes())
-            || parts.iter().any(|(_, text)| text.contains(edge))
-    };
+fn multipart<'a>(
+    parts: &[(String, String)],
+    file: Option<&'a Upload>,
+) -> Result<(Header, Vec<Part<'a>>), Failed> {
     let mut n = 0;
-    let mut edge = format!("openrouter-part-{n}");
-    while taken(&edge) {
-        n += 1;
-        edge = format!("openrouter-part-{n}");
-    }
-    let mut body = Vec::new();
-    for (name, text) in parts {
-        let quoted = text.replace(['"', '\r', '\n'], "_");
-        let (more, content) = if file == Some(name) {
-            (
-                format!("; filename=\"{quoted}\"\r\ncontent-type: application/octet-stream"),
-                bytes,
-            )
-        } else {
-            (String::new(), text.as_bytes())
+    let edge = loop {
+        let edge = format!("openrouter-part-{n}");
+        let taken = match file.map(|upload| &upload.source) {
+            Some(Source::Pipe(bytes)) => bytes
+                .windows(edge.len())
+                .any(|part| part == edge.as_bytes()),
+            Some(Source::Chat(handle)) => crate::files::contains(handle, edge.as_bytes())?,
+            None => false,
         };
-        body.extend(
-            format!("--{edge}\r\ncontent-disposition: form-data; name=\"{name}\"{more}\r\n\r\n")
-                .bytes(),
+        if !taken
+            && !parts
+                .iter()
+                .any(|(name, text)| name.contains(&edge) || text.contains(&edge))
+        {
+            break edge;
+        }
+        n += 1;
+    };
+    let mut body = Vec::new();
+    let mut literal = Vec::new();
+    for (name, text) in parts {
+        let quote = |value: &str| value.replace(['"', '\\', '\r', '\n'], "_");
+        literal.extend(
+            format!(
+                "--{edge}\r\ncontent-disposition: form-data; name=\"{}\"",
+                quote(name)
+            )
+            .bytes(),
         );
-        body.extend(content);
-        body.extend(b"\r\n");
+        if let Some(upload) = file.filter(|upload| upload.field == *name) {
+            let (media, content) = match &upload.source {
+                Source::Pipe(bytes) => (
+                    "application/octet-stream".to_owned(),
+                    Part::literal(bytes.clone()),
+                ),
+                Source::Chat(handle) => (
+                    handle.info().content_type,
+                    Part::asset(handle, Encoding::Identity),
+                ),
+            };
+            Header::text("content-type", &media).map_err(|error| error.to_string())?;
+            literal.extend(
+                format!(
+                    "; filename=\"{}\"\r\ncontent-type: {media}\r\n\r\n",
+                    quote(&upload.name)
+                )
+                .bytes(),
+            );
+            body.push(Part::literal(std::mem::take(&mut literal)));
+            body.push(content);
+        } else {
+            literal.extend(b"\r\n\r\n");
+            literal.extend(text.as_bytes());
+        }
+        literal.extend(b"\r\n");
     }
-    body.extend(format!("--{edge}--\r\n").bytes());
-    (format!("multipart/form-data; boundary={edge}"), body)
+    literal.extend(format!("--{edge}--\r\n").bytes());
+    body.push(Part::literal(literal));
+    let header = Header::text(
+        "content-type",
+        format!("multipart/form-data; boundary={edge}"),
+    )
+    .map_err(|error| error.to_string())?;
+    Ok((header, body))
 }
