@@ -4,6 +4,7 @@ mod files;
 mod grammar;
 mod send;
 mod show;
+mod spend;
 pub mod table;
 
 use clap::{ArgMatches, Command, CommandFactory, FromArgMatches, error::ErrorKind};
@@ -288,9 +289,13 @@ impl Rows for Operations {
             let media = header(&response, "content-type")?;
             let kind = files::essence(media);
             let success = (200..300).contains(&response.status);
+            let now_ms = clock.now_unix_millis();
             let download =
                 success && operation.is_some_and(|op| op.answers == ["application/octet-stream"]);
             if success && turns.is_none() {
+                if let Some(days) = &sending.spend {
+                    tell(&days.note(now_ms));
+                }
                 if !download && kind == "text/event-stream" {
                     return events::receive(operation, &call, &response, &assets, out);
                 }
@@ -321,7 +326,7 @@ impl Rows for Operations {
                 response.status,
                 &response.headers,
                 &answer,
-                clock.now_unix_millis(),
+                now_ms,
             );
             if let (Some(operation), Answer::Json(value)) = (operation, &answer)
                 && (turns.is_some() || failed.as_ref().is_none_or(Failed::has_an_answer))

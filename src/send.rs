@@ -23,6 +23,7 @@ pub struct Sending {
     method: Method,
     path: String,
     pub query: Vec<(String, String)>,
+    pub spend: Option<crate::spend::Days>,
     headers: Vec<(String, String)>,
     body: Body,
 }
@@ -428,6 +429,11 @@ pub fn build(
         }
     }
 
+    let spend = if operation.is_some_and(|op| op.path == crate::spend::QUERY) {
+        crate::spend::round(&mut body)?
+    } else {
+        None
+    };
     let mut payload = Body::Literal(Vec::new());
     if call.body.is_some() || body.as_object().is_none_or(|body| !body.is_empty()) {
         if method == Method::Get {
@@ -480,6 +486,7 @@ pub fn build(
         method,
         path,
         query,
+        spend,
         headers,
         body: payload,
     })
