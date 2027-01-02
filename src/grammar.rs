@@ -169,6 +169,11 @@ fn leaf(command: Command, index: usize) -> Command {
     let operation: &'static Operation = &OPERATIONS[index];
     let about = if operation.writes() {
         format!("[write] {}", operation.about)
+    } else if operation.path == crate::spend::QUERY {
+        format!(
+            "{}\nFor spend by user, api_key_id or model without --granularity, we round --time-range out to whole UTC days. A UTC midnight end is exclusive. For seven days including today, start at 00:00 UTC six days ago and end now.",
+            operation.about
+        )
     } else {
         operation.about.clone()
     };

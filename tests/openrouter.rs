@@ -1400,7 +1400,7 @@ fn who_spent_most_is_one_command() {
         r#"{{"dimensions":["user"],"metrics":["total_usage"],"order_by":{order},"time_range":{range}}}"#
     );
     let answer = json!({"data": {"data": [{"user": "u", "total_usage": 3.5}], "metadata": {"truncated": true}}});
-    for name in ["usage", "analytics query"] {
+    for name in ["usage", "spend", "analytics query"] {
         let mut line: Vec<&str> = name.split(' ').collect();
         line.extend([
             "--metrics",
@@ -1436,6 +1436,130 @@ fn who_spent_most_is_one_command() {
             done.status == 0 && done.err.contains("partial"),
             "{}",
             done.err
+        );
+        assert!(done.err.contains("2026-12-21 through 2026-12-27 UTC"));
+        assert!(done.err.contains("today excluded"));
+    }
+}
+
+#[test]
+fn spend_rounds_out_to_the_utc_days_it_reports() {
+    let range = r#"{"start":"2027-01-08T15:54:00Z","end":"2027-01-15T08:00:00Z"}"#;
+    for (command, dimension) in [
+        ("usage", "user"),
+        ("spend", "api_key_id"),
+        ("analytics query", "model"),
+    ] {
+        let mut line: Vec<_> = command.split(' ').collect();
+        let mut body = json!({
+            "metrics": ["total_usage"], "dimensions": [dimension],
+            "time_range": {"start": "2027-01-08T00:00:00Z", "end": "2027-01-16T00:00:00Z"},
+            "filters": [{"field":"workspace","operator":"eq","value":"demo"}]
+        });
+        let sent = body.to_string();
+        body["time_range"] = serde_json::from_str(range).unwrap();
+        if command == "usage" {
+            body["time_range"] = json!({});
+            line.extend(["--time-range", range]);
+        }
+        line.extend(["--body", "-", "--json"]);
+        let answer = json!({"data": {"data": [{dimension: "demo", "total_usage": 3.5}], "metadata": {"truncated": true}}});
+        let done = exchange(
+            &line,
+            Some(body.to_string().as_bytes()),
+            vec![(
+                request("POST", "/api/v1/analytics/query", &[JSON], &sent),
+                reply(200, &[JSON], answer.to_string()),
+            )],
+        );
+        assert_eq!(done.status, 0, "{}", done.err);
+        assert_eq!(done.out.lines().count(), 1);
+        assert_eq!(serde_json::from_str::<Value>(&done.out).unwrap(), answer);
+        assert!(done.err.contains("whole UTC days"), "{}", done.err);
+        assert!(done.err.contains("2027-01-08 through 2027-01-15 UTC"));
+        assert!(done.err.contains("today included so far"));
+        assert!(done.err.contains("partial"));
+    }
+}
+
+#[test]
+fn usage_help_explains_which_days_count() {
+    let CommandRunOutcome::Rendered { stdout, .. } = run(&["usage", "--help"]) else {
+        panic!("missing usage help")
+    };
+    let stdout = &stdout[..stdout.floor_char_boundary(2048)];
+    assert!(stdout.contains("whole UTC days"), "{stdout}");
+    assert!(stdout.contains("without --granularity"));
+    assert!(stdout.contains("exclusive"));
+    assert!(stdout.contains("including today"));
+}
+
+#[test]
+fn spend_rounds_in_utc_only_for_explicit_spend_rankings() {
+    let query = json!({
+        "metrics": ["credits_usage"], "dimensions": ["model"],
+        "time_range": {"start": "2024-03-01T01:00:00+02:00", "end": "2024-03-01T00:00:00.001Z"}
+    });
+    for (field, value) in [
+        ("granularity", json!("hour")),
+        ("dimensions", json!(["provider"])),
+        ("metrics", json!(["request_count"])),
+        ("time_range", Value::Null),
+        ("dimensions", json!(["user", "model"])),
+    ] {
+        let mut body = query.clone();
+        if value.is_null() {
+            body.as_object_mut().unwrap().remove(field);
+        } else {
+            body[field] = value;
+        }
+        let input = body.to_string();
+        let ranking = body["dimensions"] == json!(["user", "model"]);
+        if ranking {
+            body["time_range"] =
+                json!({"start":"2024-02-29T00:00:00Z", "end":"2024-03-02T00:00:00Z"});
+        }
+        let done = exchange(
+            &["spend", "--body", &input],
+            None,
+            vec![(
+                request(
+                    "POST",
+                    "/api/v1/analytics/query",
+                    &[JSON],
+                    &body.to_string(),
+                ),
+                reply(200, &[JSON], r#"{"data":{"data":[]}}"#),
+            )],
+        );
+        assert_eq!(done.status, 0, "{}", done.err);
+        if ranking {
+            assert!(done.err.contains("2024-02-29 through 2024-03-01 UTC"));
+        } else {
+            assert!(done.err.is_empty(), "{}", done.err);
+        }
+    }
+}
+
+#[test]
+fn rounding_cannot_turn_an_invalid_range_into_a_day_of_spend() {
+    for (start, cause) in [
+        ("2027-01-15T12:00:00Z", "start earlier than its end"),
+        ("2027-02-30", "day"),
+    ] {
+        let range = json!({"start": start, "end": "2027-01-15T08:00:00Z"});
+        let error = wrong(&[
+            "usage",
+            "--dimensions",
+            "user",
+            "--metrics",
+            "total_usage",
+            "--time-range",
+            &range.to_string(),
+        ]);
+        assert!(
+            error.contains("--time-range") && error.contains(cause),
+            "{error}"
         );
     }
 }
